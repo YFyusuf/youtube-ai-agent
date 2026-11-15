@@ -11,8 +11,8 @@ import com.curiosity.agent_backend.dto.StepDetailResponse;
 import com.curiosity.agent_backend.dto.StepResponse;
 import com.curiosity.agent_backend.dto.UpdateFolderRequest;
 import com.curiosity.agent_backend.dto.UpdatePartRequest;
-import com.curiosity.agent_backend.service.PipelineService;
-import com.curiosity.agent_backend.service.VideoProjectService;
+import com.curiosity.agent_backend.domain.StepType;
+import com.curiosity.agent_backend.service.*;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -27,10 +27,18 @@ public class VideoProjectController {
     private final VideoProjectService projectService;
     private final PipelineService pipelineService;
 
+    private final PipelineState state;
+    private final ScriptPartService parts;
+    private final MediaService media;
+
     public VideoProjectController(VideoProjectService projectService,
-                                  PipelineService pipelineService) {
+                                  PipelineService pipelineService, PipelineState state,
+                                  ScriptPartService parts, MediaService media) {
         this.projectService = projectService;
         this.pipelineService = pipelineService;
+        this.state = state;
+        this.parts = parts;
+        this.media = media;
     }
 
     @PostMapping
@@ -67,20 +75,20 @@ public class VideoProjectController {
     }
     @GetMapping("/steps/{stepId}")
     public StepDetailResponse getStep(@PathVariable Long stepId) {
-        PipelineStep step = pipelineService.getStep(stepId);
+        PipelineStep step = state.getStep(stepId);
         return StepDetailResponse.from(step);
     }
     @PostMapping("/steps/{stepId}/script")
     public StepDetailResponse saveScript(
             @PathVariable Long stepId,
             @Valid @RequestBody SaveScriptRequest request) {
-        PipelineStep step = pipelineService.saveScript(stepId, request.script());
+        PipelineStep step = state.saveScript(stepId, request.script());
         return StepDetailResponse.from(step);
     }
 
     @GetMapping("/{id}/parts")
     public List<PartResponse> getParts(@PathVariable Long id) {
-        return pipelineService.getParts(id).stream()
+        return parts.getParts(id).stream()
                 .map(PartResponse::from)
                 .toList();
     }
@@ -90,16 +98,16 @@ public class VideoProjectController {
             @PathVariable Long partId,
             @Valid @RequestBody UpdatePartRequest request) {
         return PartResponse.from(
-                pipelineService.updatePart(partId, request.text(), request.imagePrompt()));
+                parts.updatePart(partId, request.text(), request.imagePrompt()));
     }
 
     @PostMapping("/parts/{partId}/tts")
     public PartResponse regeneratePartAudio(@PathVariable Long partId) {
-        return PartResponse.from(pipelineService.regeneratePartAudio(partId));
+        return PartResponse.from(media.regenerate(partId, StepType.TTS_GENERATE));
     }
 
     @PostMapping("/parts/{partId}/image")
     public PartResponse regeneratePartImage(@PathVariable Long partId) {
-        return PartResponse.from(pipelineService.regeneratePartImage(partId));
+        return PartResponse.from(media.regenerate(partId, StepType.IMAGE_GENERATE));
     }
 }

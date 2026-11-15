@@ -1,24 +1,22 @@
 package com.curiosity.agent_backend.controller;
 
-import com.curiosity.agent_backend.service.AgentClient;
+import com.curiosity.agent_backend.agent.AgentGateway;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/agent")
 public class AgentController {
 
-    private final AgentClient agentClient;
+    private final AgentGateway agent;
 
-    public AgentController(AgentClient agentClient) {
-        this.agentClient = agentClient;
+    public AgentController(AgentGateway agent) {
+        this.agent = agent;
     }
 
     @GetMapping("/ping")
-    public Map<String, Object> ping() {
-        return agentClient.ping();
+    public AgentGateway.Ping ping() {
+        return agent.ping();
     }
 }

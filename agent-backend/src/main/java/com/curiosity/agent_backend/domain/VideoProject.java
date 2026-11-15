@@ -28,6 +28,9 @@ public class VideoProject {
     @Column(columnDefinition = "TEXT")
     private String finalScript;
 
+    // Null for existing projects; their persisted split status supplies the initial value.
+    private Boolean currentSplit;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private StepStatus overallStatus = StepStatus.PENDING;

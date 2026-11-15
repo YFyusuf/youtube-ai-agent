@@ -3,6 +3,7 @@ import re
 import json
 import time
 import requests
+from media_files import cached_media, new_media_file
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -162,7 +163,6 @@ def analyze_script(script: str) -> dict:
 
 def call_gemini(prompt: str) -> str:
     # Gemini bazen anlık olarak yanıt vermez; exponential backoff ile dener
-    last_error = None
     for attempt in range(4):
         try:
             response = client.models.generate_content(
@@ -171,16 +171,15 @@ def call_gemini(prompt: str) -> str:
             )
             if response.text:
                 return response.text
-            last_error = RuntimeError("Gemini boş yanıt döndürdü")
-        except Exception as e:
-            last_error = e
+        except Exception:
+            pass
         wait = 2 ** attempt
-        print(f"Gemini denemesi başarısız: {last_error}. {wait}s bekleniyor...")
+        print(f"Gemini denemesi başarısız. {wait}s bekleniyor...")
         time.sleep(wait)
 
     raise HTTPException(
         status_code=503,
-        detail=f"Gemini birkaç denemeden sonra yanıt vermedi: {str(last_error)}"
+        detail="Gemini birkaç denemeden sonra yanıt vermedi."
     )
 
 
@@ -459,10 +458,14 @@ class TtsRequest(BaseModel):
     text: str
     outputDir: str
     index: int
+    cachedFile: str | None = None
 
 
 @app.post("/agent/tts")
 def generate_tts(request: TtsRequest):
+    cached = cached_media(request.outputDir, request.cachedFile, "voice", request.index, ("wav",))
+    if cached:
+        return {"file": cached}
     if not os.path.exists(SPEAKER_WAV):
         raise HTTPException(
             status_code=500,
@@ -470,16 +473,10 @@ def generate_tts(request: TtsRequest):
                    "agent-python klasörüne koy ya da .env'de SPEAKER_WAV ile yolunu ver."
         )
 
-    os.makedirs(request.outputDir, exist_ok=True)
-    file_path = os.path.join(request.outputDir, f"voice_{request.index}.wav")
-
-    tts = get_tts_model()
-    tts.tts_to_file(
-        text=request.text,
-        speaker_wav=SPEAKER_WAV,
-        language="en",
-        file_path=file_path,
-    )
+    with new_media_file(request.outputDir, "voice", request.index, "wav") as (staging, file_path):
+        get_tts_model().tts_to_file(
+            text=request.text, speaker_wav=SPEAKER_WAV, language="en", file_path=staging,
+        )
     return {"file": file_path}
 
 
@@ -497,10 +494,14 @@ class ImageRequest(BaseModel):
     prompt: str
     outputDir: str
     index: int
+    cachedFile: str | None = None
 
 
 @app.post("/agent/image")
 def generate_image(request: ImageRequest):
+    cached = cached_media(request.outputDir, request.cachedFile, "image", request.index, ("png", "jpg"))
+    if cached:
+        return {"file": cached}
     if not FAL_KEY:
         raise HTTPException(status_code=500, detail="FAL_KEY tanımlı değil (agent-python/.env).")
 
@@ -528,10 +529,13 @@ def generate_image(request: ImageRequest):
     # Uzantıyı content type'tan seç (flux genelde jpeg döndürür)
     content_type = image_info.get("content_type", "image/jpeg")
     ext = "png" if "png" in content_type else "jpg"
-    file_path = os.path.join(request.outputDir, f"image_{request.index}.{ext}")
-
-    img_data = requests.get(image_url, timeout=120).content
-    with open(file_path, "wb") as f:
-        f.write(img_data)
+    try:
+        download = requests.get(image_url, timeout=120)
+        download.raise_for_status()
+    except requests.RequestException:
+        raise HTTPException(status_code=502, detail="Görsel indirilemedi.") from None
+    with new_media_file(request.outputDir, "image", request.index, ext) as (staging, file_path):
+        with open(staging, "wb") as f:
+            f.write(download.content)
 
     return {"file": file_path}

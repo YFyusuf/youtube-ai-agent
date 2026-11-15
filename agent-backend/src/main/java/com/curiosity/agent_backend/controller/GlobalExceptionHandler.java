@@ -1,5 +1,9 @@
 package com.curiosity.agent_backend.controller;
 
+import com.curiosity.agent_backend.agent.AgentException;
+import com.curiosity.agent_backend.service.PipelineConflict;
+import com.curiosity.agent_backend.service.PipelineInputException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -13,11 +17,30 @@ import java.util.Map;
  * kullanıcıya ne olduğu gösterilemezdi.
  */
 @RestControllerAdvice
-public class GlobalExceptionHandler {
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
-    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
+    @ExceptionHandler(PipelineConflict.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public Map<String, String> conflict(RuntimeException error) {
+        return Map.of("message", error.getMessage());
+    }
+
+    @ExceptionHandler(AgentException.class)
+    @ResponseStatus(HttpStatus.BAD_GATEWAY)
+    public Map<String, String> agentUnavailable(RuntimeException error) {
+        return Map.of("message", error.getMessage());
+    }
+
+    @ExceptionHandler(RuntimeException.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    public Map<String, String> unexpected(RuntimeException error) {
+        logger.error("Unexpected backend exception: " + error.getClass().getName());
+        return Map.of("message", "İşlem tamamlanamadı.");
+    }
+
+    @ExceptionHandler(PipelineInputException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public Map<String, String> handleBusinessError(RuntimeException e) {
+    public Map<String, String> handleBusinessError(PipelineInputException e) {
         return Map.of("message", e.getMessage() == null ? "Geçersiz istek." : e.getMessage());
     }
 }

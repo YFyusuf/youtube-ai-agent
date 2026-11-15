@@ -27,6 +27,9 @@ public class ScriptPart {
     @Column(columnDefinition = "TEXT")
     private String imagePrompt;
 
+    // Null on legacy rows: an echoed prompt is not evidence of manual authorship.
+    private Boolean manualImagePrompt;
+
     private String audioFile;
 
     private String imageFile;

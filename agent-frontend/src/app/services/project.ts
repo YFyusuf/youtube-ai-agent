@@ -61,8 +61,8 @@ export class ProjectService {
   getProject(id: number): Observable<ProjectDetailResponse> {
     return this.http.get<ProjectDetailResponse>(`${this.baseUrl}/${id}`);
   }
-  createProject(topic: string, folderName?: string): Observable<ProjectDetailResponse> {
-    return this.http.post<ProjectDetailResponse>(this.baseUrl, {
+  createProject(topic: string, folderName?: string): Observable<ProjectResponse> {
+    return this.http.post<ProjectResponse>(this.baseUrl, {
       topic,
       folderName: folderName || null
     });
