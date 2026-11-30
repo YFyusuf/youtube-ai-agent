@@ -1,0 +1,101 @@
+@if (parts().length > 0) {
+  <div class="section-title">Bölümler ({{ parts().length }})</div>
+  <p class="hint">
+    Her bölüm bir ses dosyası; sesi boyunca görseller sırayla ekrana gelir. Metni ya da tek bir görselin
+    komutunu düzenleyip kaydet, sonra sadece onu yeniden üret.
+    @if (locked()) { <strong>Pipeline çalışırken düzenleme kilitli.</strong> }
+  </p>
+
+  @if (message()) {
+    <p class="part-message">{{ message() }}</p>
+  }
+
+  <div class="part-list">
+    @for (part of parts(); track part.id) {
+      <div class="part-card">
+        <div class="part-header">
+          <span class="order">{{ part.orderIndex }}</span>
+          @if (part.audioFile) {
+            <audio controls preload="none" [src]="audioUrl(part)"></audio>
+          } @else {
+            <div class="media-empty small"><i class="ti ti-volume"></i> Ses yok</div>
+          }
+          <div class="part-actions">
+            <button class="run-btn" (click)="saveText(part)" [disabled]="busy() !== null || locked()" title="Metni kaydet">
+              <i class="ti" [class.ti-device-floppy]="busy() !== 'p' + part.id + '-save'"
+                 [class.ti-loader]="busy() === 'p' + part.id + '-save'" [class.spin]="busy() === 'p' + part.id + '-save'"></i>
+            </button>
+            <button class="run-btn" (click)="regenAudio(part)" [disabled]="busy() !== null || locked()" title="Sesi (yeniden) üret">
+              <i class="ti" [class.ti-volume]="busy() !== 'p' + part.id + '-tts'"
+                 [class.ti-loader]="busy() === 'p' + part.id + '-tts'" [class.spin]="busy() === 'p' + part.id + '-tts'"></i>
+            </button>
+          </div>
+        </div>
+
+        <label class="part-label">Metin</label>
+        <textarea class="part-editor" rows="4" [(ngModel)]="part.text"
+                  [disabled]="busy() !== null || locked()"></textarea>
+
+        @if (part.images.length === 0) {
+          <p class="hint">Görsel komutları henüz yok; "Görsel prompt'ları" adımı her bölüme 5 komut yazar.</p>
+        } @else {
+          <div class="image-grid">
+            @for (image of part.images; track image.id) {
+              <div class="image-tile">
+                @if (image.beatText) { <div class="beat-text">“{{ image.beatText }}”</div> }
+                <div class="image-frame">
+                  @if (image.file) {
+                    <img [src]="imageUrl(image)" alt="Bölüm {{ part.orderIndex }} görsel {{ image.orderIndex }}" loading="lazy" />
+                  } @else {
+                    <div class="media-empty"><i class="ti ti-photo"></i></div>
+                  }
+                  <span class="slot">{{ image.orderIndex }}</span>
+                  <span class="manual">{{ sourceLabel(image) }}</span>
+                </div>
+                @if (image.beatText) {
+                  <!-- Hızlı kesim vuruşu: yapay görsel ya da gerçek fotoğraf -->
+                  <select class="part-editor source-select" [(ngModel)]="image.source" [disabled]="busy() !== null || locked()">
+                    <option value="AI">Yapay görsel</option>
+                    <option value="STOCK">Gerçek fotoğraf (Pexels)</option>
+                    @if (image.source === 'UPLOAD') { <option value="UPLOAD" disabled>Kendi görselin</option> }
+                  </select>
+                  @if (image.source === 'STOCK') {
+                    <input class="part-editor prompt" placeholder="Arama sorgusu (İngilizce)" [(ngModel)]="image.query"
+                           [disabled]="busy() !== null || locked()" />
+                  } @else if (image.source === 'AI') {
+                    <textarea class="part-editor prompt" rows="3" placeholder="Görsel komutu"
+                              [(ngModel)]="image.prompt" [disabled]="busy() !== null || locked()"></textarea>
+                  }
+                  @if (image.credit) { <span class="credit">{{ image.credit }}</span> }
+                } @else {
+                  <textarea class="part-editor prompt" rows="3" placeholder="Görsel komutu"
+                            [(ngModel)]="image.prompt" [disabled]="busy() !== null || locked()"></textarea>
+                }
+                <div class="tile-actions">
+                  <label class="run-btn ghost upload" title="Kendi görselini yükle (JPG/PNG)"
+                         [class.disabled]="busy() !== null || locked()">
+                    <i class="ti" [class.ti-upload]="busy() !== 'i' + image.id + '-up'"
+                       [class.ti-loader]="busy() === 'i' + image.id + '-up'" [class.spin]="busy() === 'i' + image.id + '-up'"></i>
+                    <input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden
+                           [disabled]="busy() !== null || locked()" (change)="upload(part, image, $event)" />
+                  </label>
+                  <button class="run-btn ghost" (click)="savePrompt(part, image)" [disabled]="busy() !== null || locked() || image.source === 'UPLOAD'"
+                          title="Kaydet">
+                    <i class="ti" [class.ti-device-floppy]="busy() !== 'i' + image.id + '-save'"
+                       [class.ti-loader]="busy() === 'i' + image.id + '-save'" [class.spin]="busy() === 'i' + image.id + '-save'"></i>
+                  </button>
+                  <button class="run-btn ghost" (click)="regenImage(part, image)"
+                          [disabled]="busy() !== null || locked() || image.source === 'UPLOAD' || !(image.source === 'STOCK' ? image.query : image.prompt)"
+                          [title]="image.source === 'STOCK' ? 'Başka fotoğraf getir' : 'Görseli (yeniden) üret'">
+                    <i class="ti" [class.ti-photo]="busy() !== 'i' + image.id + '-gen'"
+                       [class.ti-loader]="busy() === 'i' + image.id + '-gen'" [class.spin]="busy() === 'i' + image.id + '-gen'"></i>
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
+        }
+      </div>
+    }
+  </div>
+}

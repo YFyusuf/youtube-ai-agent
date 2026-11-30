@@ -1,0 +1,158 @@
+<div class="page-header">
+  <h1>Ayarlar</h1>
+  <p class="subtitle">Kanallar, referans sesler ve çalışma alanı</p>
+</div>
+
+@if (loadError()) {
+  <p class="status error">{{ loadError() }}</p>
+}
+
+<!-- Kanallar -->
+<section class="panel">
+  <h2><i class="ti ti-broadcast"></i> Kanallar</h2>
+  <p class="section-hint">Kanal, projelerin klasörünü ve seslendirmede kullanılacak referans sesi belirler.
+    Ses değişikliği sadece bundan sonra üretilecek seslere uygulanır.</p>
+
+  @for (d of drafts(); track d.channel.id) {
+    <div class="channel-row">
+      <div class="channel-fields">
+        <label>
+          <span class="part-label">Ad</span>
+          <input class="part-editor" [ngModel]="d.name" (ngModelChange)="setName(d, $event)" maxlength="80" />
+        </label>
+        <label>
+          <span class="part-label">Referans ses</span>
+          <select class="part-editor" [ngModel]="d.voiceFile" (ngModelChange)="setVoice(d, $event)">
+            @if (!hasVoice(d.voiceFile)) {
+              <option [value]="d.voiceFile">{{ d.voiceFile }} (dosya yok)</option>
+            }
+            @for (v of voices(); track v.file) {
+              <option [value]="v.file">{{ v.file }} · {{ v.durationSeconds }} sn</option>
+            }
+          </select>
+        </label>
+        <button class="btn-primary save" (click)="save(d)" [disabled]="!isDirty(d) || d.saving || !d.name.trim()">
+          <i class="ti" [class.ti-device-floppy]="!d.saving" [class.ti-loader-2]="d.saving" [class.spin]="d.saving"></i> Kaydet
+        </button>
+      </div>
+      <div class="channel-meta">
+        <span title="Klasör adı değişmez; değişirse eski projelerin yolları kopar">
+          <i class="ti ti-folder"></i> {{ d.channel.slug }}
+        </span>
+        @if (outroOf(d.channel.slug); as o) {
+          @if (o.image) {
+            <span class="ok"><i class="ti ti-check"></i> Outro görseli · {{ o.voices }} kapanış sesi</span>
+          } @else {
+            <span class="warn"><i class="ti ti-alert-triangle"></i> Outro yok (assets/brand/{{ d.channel.slug }}/outro.png); video outro'suz biter</span>
+          }
+        }
+        @if (d.message) { <span [class.error-text]="d.error">{{ d.message }}</span> }
+      </div>
+
+      <!-- Kanal profili: senaryo tonu, editör, görsel stil, kapak -->
+      <details class="profile">
+        <summary>
+          Kanal profili <span class="profile-state">· {{ isCustom(d.channel.profile) ? 'özelleştirilmiş' : 'Curiosity varsayılanı' }}</span>
+        </summary>
+        <p class="section-hint">Boş bırakılan alan Curiosity of Things'in varsayılanını kullanır (gri yazı).
+          Değişiklik bundan sonraki üretimlere uygulanır.</p>
+        <label class="profile-field">
+          <span class="part-label">Short kurgu stili <span class="field-hint">— bu kanalın Short/Reels videoları nasıl kurgulansın</span></span>
+          <select class="part-editor" [ngModel]="d.profile.editStyle ?? 'DOCUMENTARY'" (ngModelChange)="setProfile(d, 'editStyle', $event)">
+            <option value="DOCUMENTARY">Belgesel — tek ses, 5 görsel, yavaş geçiş</option>
+            <option value="FAST">Hızlı kesim — 2-3 sn'lik vuruşlar, yapay + gerçek fotoğraf, kelimeye oturan kesme</option>
+          </select>
+        </label>
+        @for (f of profileFields; track f.key) {
+          <label class="profile-field">
+            <span class="part-label">{{ f.label }} <span class="field-hint">— {{ f.hint }}</span></span>
+            <textarea class="part-editor" [rows]="f.rows" [placeholder]="defaultText(f.key)"
+                      [ngModel]="d.profile[f.key] ?? ''" (ngModelChange)="setProfile(d, f.key, $event)"></textarea>
+          </label>
+        }
+        <label class="check">
+          <input type="checkbox" [ngModel]="d.profile.questionEnding !== false"
+                 (ngModelChange)="setProfile(d, 'questionEnding', $event)" />
+          Her video çözülmemiş bir soruyla biter; düz kapanış ve "follow for more" gibi çağrılar yasak (Curiosity kuralı)
+        </label>
+        <div class="card-actions">
+          <button class="btn-secondary" (click)="copyDefaults(d)" [disabled]="!defaults()"
+                  [title]="defaults() ? 'Boş alanlara varsayılan metni koy' : 'Agent kapalı; varsayılanlar okunamadı'">
+            <i class="ti ti-copy"></i> Varsayılanı kopyala
+          </button>
+          <button class="btn-primary" (click)="saveProfile(d)" [disabled]="!profileDirty(d) || d.saving">
+            <i class="ti ti-device-floppy"></i> Profili kaydet
+          </button>
+        </div>
+      </details>
+    </div>
+  }
+
+  <div class="add-row">
+    <input class="part-editor" placeholder="Yeni kanal adı" [ngModel]="newName()" (ngModelChange)="newName.set($event)" maxlength="80" />
+    <select class="part-editor" [ngModel]="newVoice()" (ngModelChange)="newVoice.set($event)">
+      @for (v of voices(); track v.file) { <option [value]="v.file">{{ v.file }}</option> }
+    </select>
+    <button class="btn-secondary" (click)="createChannel()" [disabled]="creating() || !newName().trim() || !newVoice()">
+      <i class="ti ti-plus"></i> Kanal ekle
+    </button>
+  </div>
+  <p class="hint">Klasör adı addan otomatik oluşur (ör. "Gece Masalları" → gece-masallari) ve sonra değişmez.</p>
+  @if (createMessage(); as m) { <p class="card-message" [class.error-text]="m.error">{{ m.text }}</p> }
+</section>
+
+<!-- Referans sesler -->
+<section class="panel">
+  <h2><i class="ti ti-microphone"></i> Referans sesler</h2>
+  <p class="section-hint">XTTS anlatıcının sesini bu kayıttan klonlar. En iyisi 10-30 sn, tek kişi, müziksiz, yankısız temiz konuşma.</p>
+
+  @if (voices().length === 0) {
+    <p class="status">Henüz ses yok.</p>
+  }
+  @for (v of voices(); track v.file) {
+    <div class="voice-row">
+      <div class="voice-info">
+        <span class="voice-name">{{ v.file }}</span>
+        <span class="voice-meta">{{ v.durationSeconds }} sn · {{ size(v.bytes) }}
+          @if (voiceUsage()[v.file]; as used) { · <span class="ok">{{ used.join(', ') }}</span> }
+        </span>
+      </div>
+      <audio controls preload="none" [src]="voiceUrl(v.file)"></audio>
+    </div>
+  }
+
+  <div class="add-row">
+    <input #fileInput type="file" accept=".wav,audio/wav" class="file-input" (change)="pickFile($event)" />
+    <input class="part-editor" placeholder="Ad (isteğe bağlı, ör. derin-anlatici)" [ngModel]="uploadName()" (ngModelChange)="uploadName.set($event)" />
+    <button class="btn-secondary" (click)="upload(fileInput)" [disabled]="!uploadFile() || uploading()">
+      <i class="ti" [class.ti-upload]="!uploading()" [class.ti-loader-2]="uploading()" [class.spin]="uploading()"></i> Ses yükle
+    </button>
+  </div>
+  <p class="hint">Sadece WAV, 6-60 sn, en fazla 50 MB. Aynı ad varsa eskisi korunur, yenisine -2 eklenir. Sesler silinmez.</p>
+  @if (uploadMessage(); as m) { <p class="card-message" [class.error-text]="m.error">{{ m.text }}</p> }
+</section>
+
+<!-- Çalışma alanı -->
+@if (workspace(); as w) {
+  <section class="panel">
+    <h2><i class="ti ti-database"></i> Çalışma alanı</h2>
+    <dl class="facts">
+      <dt>Çalışma alanı</dt><dd><code>{{ w.baseDir }}</code></dd>
+      <dt>Arşiv (Drive)</dt>
+      <dd><code>{{ w.archiveDir }}</code>
+        @if (w.archiveAvailable) { <span class="ok"><i class="ti ti-check"></i> erişilebilir</span> }
+        @else { <span class="warn"><i class="ti ti-alert-triangle"></i> erişilemiyor; Google Drive açık mı? Arşivleme bekler.</span> }
+      </dd>
+      <dt>Fon müziği</dt>
+      <dd>
+        @if (w.musicTracks > 0) { {{ w.musicTracks }} parça }
+        @else { <span class="warn">yok; videolar müziksiz üretilir (assets/music içine telifsiz parça ekle)</span> }
+      </dd>
+      <dt>Kapak fontu</dt>
+      <dd>
+        @if (w.thumbnailFont) { {{ w.thumbnailFont }} }
+        @else { Windows Impact (assets/fonts/thumbnail.ttf eklenirse o kullanılır) }
+      </dd>
+    </dl>
+  </section>
+}

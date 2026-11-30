@@ -1,0 +1,107 @@
+<div class="page-header">
+  <div>
+    <h1>Videolar</h1>
+    <p class="subtitle">Ürettiğin tüm videolar · {{ counts()['all'] ?? 0 }} video</p>
+  </div>
+  <a routerLink="/new" class="btn-primary">
+    <i class="ti ti-plus"></i> Yeni video
+  </a>
+</div>
+
+<!-- Filtreler -->
+<div class="filters">
+  <div class="search">
+    <i class="ti ti-search"></i>
+    <input type="text" placeholder="Başlık ya da konu ara" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+  </div>
+  <select class="filter-select" [ngModel]="channel()" (ngModelChange)="channel.set($event)">
+    <option value="all">Tüm kanallar</option>
+    @for (c of channels(); track c) { <option [value]="c">{{ c }}</option> }
+  </select>
+  <select class="filter-select" [ngModel]="format()" (ngModelChange)="format.set($event)">
+    <option value="all">Tüm formatlar</option>
+    <option value="LONG">Uzun video</option>
+    <option value="SHORT">Short / Reels</option>
+  </select>
+</div>
+<div class="status-chips">
+  @for (f of statusFilters; track f.key) {
+    <button class="chip" [class.active]="status() === f.key" (click)="status.set(f.key)">
+      {{ f.label }} <span class="chip-count">{{ counts()[f.key] ?? 0 }}</span>
+    </button>
+  }
+</div>
+
+@if (loading()) {
+  <p class="status">Yükleniyor...</p>
+}
+@if (error()) {
+  <p class="status error">{{ error() }}</p>
+}
+@if (legacyError()) {
+  <p class="status">Eski arşiv okunamadı (Google Drive açık mı?). Sistemdeki projeler aşağıda.</p>
+}
+
+@if (!loading() && !error()) {
+  @if (filtered().length === 0) {
+    <p class="status">{{ items().length === 0 ? 'Henüz video yok.' : 'Bu filtreye uyan video yok.' }}</p>
+  } @else {
+    <div class="gallery">
+      @for (item of filtered(); track item.key) {
+        @if (item.projectId) {
+          <a class="card" [routerLink]="['/projects', item.projectId]">
+            <div class="cover">
+              @if (item.cover && !brokenCovers().has(item.key)) {
+                <img [src]="item.cover" [alt]="item.title" loading="lazy" (error)="coverFailed(item)" />
+              } @else {
+                <div class="cover-empty"><i class="ti ti-movie"></i></div>
+              }
+              <span class="format-badge">{{ item.format === 'SHORT' ? 'Short' : 'Uzun' }}</span>
+            </div>
+            <div class="card-body">
+              <div class="card-title">{{ item.title }}</div>
+              @if (item.subtitle) { <div class="card-subtitle">{{ item.subtitle }}</div> }
+              <div class="card-meta">
+                <span class="state state-{{ item.status }}">{{ item.statusText }}</span>
+                <span class="date">{{ item.date.substring(0, 10) }}</span>
+              </div>
+            </div>
+          </a>
+        } @else {
+          <button class="card" (click)="open(item)" [disabled]="!item.legacy?.hasVideo"
+                  [title]="item.legacy?.hasVideo ? 'Videoyu izle' : 'Arşivde video dosyası yok'">
+            <div class="cover">
+              @if (item.cover && !brokenCovers().has(item.key)) {
+                <img [src]="item.cover" [alt]="item.title" loading="lazy" (error)="coverFailed(item)" />
+              } @else {
+                <div class="cover-empty"><i class="ti ti-archive"></i></div>
+              }
+              <span class="format-badge">{{ item.format === 'SHORT' ? 'Short' : 'Uzun' }}</span>
+              @if (item.legacy?.hasVideo) { <span class="play"><i class="ti ti-player-play-filled"></i></span> }
+            </div>
+            <div class="card-body">
+              <div class="card-title">{{ item.title }}</div>
+              <div class="card-meta">
+                <span class="state state-legacy">{{ item.statusText }}</span>
+                <span class="date">{{ item.date }}</span>
+              </div>
+            </div>
+          </button>
+        }
+      }
+    </div>
+  }
+}
+
+<!-- Eski arşiv videosu oynatıcısı -->
+@if (playing(); as item) {
+  <div class="player-backdrop" (click)="playing.set(null)">
+    <div class="player" (click)="$event.stopPropagation()">
+      <div class="player-head">
+        <span>{{ item.title }}</span>
+        <button class="close" (click)="playing.set(null)" title="Kapat"><i class="ti ti-x"></i></button>
+      </div>
+      <video controls autoplay [src]="legacyVideoUrl(item)"></video>
+    </div>
+  </div>
+}

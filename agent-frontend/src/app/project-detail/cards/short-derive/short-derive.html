@@ -1,0 +1,51 @@
+<section class="derive">
+  <div class="derive-head">
+    <div>
+      <h2><i class="ti ti-device-mobile"></i> Bu videodan Short'lar</h2>
+      <p class="section-hint">Model senaryodan tek başına Short olabilecek 3 an önerir. Seçtiğin an kendi Short
+        projesi olur; senaryosu bu videodan, o ana odaklanarak yazılır.</p>
+    </div>
+    <button class="btn-secondary" (click)="generate()" [disabled]="!ready() || busy()">
+      <i class="ti" [class.ti-bulb]="!busy()" [class.ti-loader-2]="busy()" [class.spin]="busy()"></i>
+      {{ ideas().length ? 'Yeni fikirler öner' : 'Short fikri üret' }}
+    </button>
+  </div>
+
+  @if (!ready()) {
+    <p class="card-message">Önce senaryo adımı bitmeli; fikirler senaryodan çıkarılır.</p>
+  }
+  @if (busy()) {
+    <p class="card-message">Model senaryoyu okuyor, 1-2 dakika sürebilir...</p>
+  }
+  @if (message(); as m) {
+    <p class="card-message" [class.error-text]="m.error">{{ m.text }}</p>
+  }
+
+  @if (ideas().length) {
+    <div class="ideas">
+      @for (idea of ideas(); track $index) {
+        <div class="idea">
+          <div class="idea-title">{{ idea.title }}</div>
+          <div class="idea-hook">“{{ idea.hook }}”</div>
+          <div class="idea-angle">{{ idea.angle }}</div>
+          <button class="btn-primary" (click)="create(idea, $index)" [disabled]="creatingIndex() !== null">
+            <i class="ti" [class.ti-plus]="creatingIndex() !== $index" [class.ti-loader-2]="creatingIndex() === $index"
+               [class.spin]="creatingIndex() === $index"></i> Short'u oluştur
+          </button>
+        </div>
+      }
+    </div>
+  }
+
+  @if (shorts().length) {
+    <div class="derived">
+      <span class="part-label">Bu videodan türetilenler</span>
+      @for (s of shorts(); track s.id) {
+        <a class="derived-row" [routerLink]="['/projects', s.id]">
+          <span class="derived-title">{{ s.title ?? s.topic }}</span>
+          <span class="derived-state">{{ shortStatus(s) }}</span>
+        </a>
+      }
+    </div>
+  }
+</section>

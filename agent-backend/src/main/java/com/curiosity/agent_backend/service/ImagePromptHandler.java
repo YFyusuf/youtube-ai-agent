@@ -1,0 +1,54 @@
+package com.curiosity.agent_backend.service;
+
+import com.curiosity.agent_backend.domain.StepType;
+import com.curiosity.agent_backend.domain.VideoProject;
+import com.curiosity.agent_backend.domain.ScriptPart;
+import com.curiosity.agent_backend.agent.AgentGateway;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+@Component
+class ImagePromptHandler implements PipelineStepHandler {
+    private final AgentGateway agent;
+    private final ScriptPartService parts;
+
+    ImagePromptHandler(AgentGateway agent, ScriptPartService parts) {
+        this.agent = agent;
+        this.parts = parts;
+    }
+
+    @Override
+    public StepType supportedType() {
+        return StepType.VISUAL_PROMPTS;
+    }
+
+    @Override
+    public Result execute(VideoProject project, RunOptions options) {
+        var current = parts.getParts(project.getId());
+        var texts = current.stream().map(ScriptPart::getText).toList();
+        if (texts.isEmpty() || texts.stream().anyMatch(t -> t == null || t.isBlank()))
+            return Result.failed("Geçerli part yok. Önce SPLIT çalıştırılmalı.");
+        // Hızlı kesim (Short, kanal FAST): kod metni vuruşlara böler, model her vuruşa görsel seçer
+        if (project.getFormat() == com.curiosity.agent_backend.domain.VideoFormat.SHORT
+                && project.getChannel() != null && project.getChannel().isFastEdit()) {
+            var plan = agent.planBeats(project.getTopic(), texts,
+                    AgentGateway.ChannelProfile.from(project.getChannel()), options.allowPaidApi());
+            parts.applyBeats(project.getId(), plan.beats());
+            long stock = plan.beats().stream().flatMap(List::stream).filter(b -> "stock".equals(b.source())).count();
+            int total = plan.beats().stream().mapToInt(List::size).sum();
+            return Result.done("Hızlı kesim: " + total + " vuruş (" + (total - stock) + " yapay görsel, " + stock
+                    + " gerçek fotoğraf)." + LlmUsageText.line(plan.llm()));
+        }
+        // Her görselin komutu elle yazıldıysa modele gerek yok
+        var images = parts.imagesByPart(current).values();
+        if (images.stream().allMatch(list -> list.size() == ScriptPartService.IMAGES_PER_PART
+                && list.stream().allMatch(i -> Boolean.TRUE.equals(i.getManualPrompt()))))
+            return Result.done("Tüm görsellerde elle girilmiş komut var.");
+        var response = agent.generateImagePrompts(project.getTopic(), texts, project.getFormat().name(),
+                ScriptPartService.IMAGES_PER_PART, AgentGateway.ChannelProfile.from(project.getChannel()), options.allowPaidApi());
+        parts.applyPrompts(project.getId(), response.prompts());
+        return Result.done(texts.size() + " bölüm için " + texts.size() * ScriptPartService.IMAGES_PER_PART
+                + " görsel komutu üretildi." + LlmUsageText.line(response.llm()));
+    }
+}

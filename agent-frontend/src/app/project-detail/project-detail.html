@@ -1,0 +1,145 @@
+<a routerLink="/videos" class="back-link">
+  <i class="ti ti-arrow-left"></i> Videolara dön
+</a>
+
+@if (loading()) {
+  <p class="status">Yükleniyor...</p>
+}
+
+@if (project(); as p) {
+  <div class="detail-header">
+    <div>
+      <h1>{{ p.topic }}</h1>
+      <p class="meta">
+        {{ p.channel?.name ?? 'Kanal yok' }} · {{ p.format === 'SHORT' ? 'Short / Reels' : 'Uzun video' }}
+        @if (p.archiveDir) { · <span class="archived" [title]="p.archiveDir"><i class="ti ti-archive"></i> Drive'da arşivlendi</span> }
+        @if (p.sourceProjectId) {
+          · <a class="source-link" [routerLink]="['/projects', p.sourceProjectId]"><i class="ti ti-link"></i> Uzun videodan türetildi</a>
+        }
+      </p>
+      @if (p.shortAngle) { <p class="meta angle">Odak: {{ p.shortAngle }}</p> }
+    </div>
+  </div>
+
+  <!-- Kontrol çubuğu: mod + tek ana eylem -->
+  <div class="control-bar">
+    <div class="mode-toggle" title="Hibrit: her adımdan sonra senden onay ister. Tam otomatik: onay beklemez.">
+      <button [class.active]="p.mode === 'HYBRID'" (click)="setMode('HYBRID')" [disabled]="actionBusy()">
+        <i class="ti ti-hand-stop"></i> Hibrit
+      </button>
+      <button [class.active]="p.mode === 'AUTO'" (click)="setMode('AUTO')" [disabled]="actionBusy()">
+        <i class="ti ti-bolt"></i> Tam otomatik
+      </button>
+    </div>
+
+    <div class="actions">
+      @switch (p.runState) {
+        @case ('ACTIVE') {
+          <button class="btn-secondary" (click)="stop()" [disabled]="actionBusy() || p.stopRequested">
+            <i class="ti ti-player-stop"></i> {{ p.stopRequested ? 'Durduruluyor...' : 'Durdur' }}
+          </button>
+        }
+        @case ('AWAITING_APPROVAL') {
+          <button class="btn-secondary" (click)="stop()" [disabled]="actionBusy()">Durdur</button>
+          <button class="btn-primary" (click)="approve()" [disabled]="actionBusy()">
+            <i class="ti ti-check"></i> Onayla ve devam et
+          </button>
+        }
+        @case ('AWAITING_PAID_APPROVAL') {
+          <button class="btn-secondary" (click)="stop()" [disabled]="actionBusy()">Vazgeç</button>
+          <button class="btn-warn" (click)="approvePaid()" [disabled]="actionBusy()">
+            <i class="ti ti-coin"></i> Ücretli API ile devam et
+          </button>
+        }
+        @default {
+          @if (!allDone() && !waitingForUser()) {
+            <button class="btn-primary" (click)="start()" [disabled]="actionBusy()">
+              <i class="ti ti-player-play"></i> {{ startLabel() }}
+            </button>
+          }
+        }
+      }
+    </div>
+  </div>
+
+  @if (banner(); as b) {
+    <div class="banner tone-{{ b.tone }}">
+      @if (b.tone === 'info') { <i class="ti ti-loader spin"></i> }
+      {{ b.text }}
+    </div>
+  }
+
+  @if (error()) {
+    <p class="status error">{{ error() }}</p>
+  }
+
+  <!-- Adım kartları -->
+  <div class="step-list">
+    @for (step of p.steps; track step.id) {
+      <div class="step-card" [class.current]="step.status === 'RUNNING'">
+        <div class="step-row">
+          <span class="order">{{ step.orderIndex + 1 }}</span>
+          <a class="step-name" [routerLink]="['/steps', step.id]" title="Adım ayrıntısı">
+            {{ stepLabel(step.type) }}
+          </a>
+          @if (duration(step); as d) { <span class="duration">{{ d }}</span> }
+          <span class="badge status-{{ step.status }}">{{ statusLabel(step.status) }}</span>
+          @if (!locked() && step.status !== 'RUNNING') {
+            <button class="run-btn ghost" (click)="runStep(step.id)" [disabled]="runningStepId() !== null"
+                    title="Bu adımı elle çalıştır">
+              @if (runningStepId() === step.id) {
+                <i class="ti ti-loader spin"></i>
+              } @else {
+                <i class="ti ti-refresh"></i>
+              }
+            </button>
+          }
+        </div>
+        <!-- Karta özel ekranlar (./cards) -->
+        @if (step.type === 'RENDER' && step.status === 'DONE') {
+          <app-render-preview [projectId]="projectId" [version]="step.finishedAt" />
+        }
+        @if (step.type === 'METADATA' && p.metadata) {
+          <app-metadata-editor [project]="p" [locked]="locked()" (changed)="apply($event)" />
+        }
+        @if (step.type === 'THUMBNAIL' && step.status === 'DONE' && p.thumbnailCount > 0) {
+          <app-thumbnail-picker [project]="p" [version]="step.finishedAt" [locked]="locked()" (changed)="apply($event)" />
+        }
+        @if (step.type === 'PUBLISH' && (step.status === 'WAITING' || (step.status === 'DONE' && (p.youtubeUrl || p.stockDir)))) {
+          <app-publish-panel [project]="p" [waiting]="step.status === 'WAITING'" (changed)="apply($event)" />
+        }
+        @if (step.log) {
+          <details class="step-log" [open]="step.status === 'FAILED'">
+            <summary>{{ step.status === 'FAILED' ? 'Hata sebebi' : 'Sonuç' }}</summary>
+            <pre>{{ step.log }}</pre>
+          </details>
+        }
+      </div>
+    }
+  </div>
+
+  @if (p.format !== 'SHORT') {
+    <app-short-derive [projectId]="projectId" [ready]="scriptReady()" />
+  }
+
+  <app-part-list [projectId]="projectId" [version]="partsVersion()" [locked]="locked()" (changed)="refresh()" />
+
+  <!-- Ayarlar: klasör adı (nadiren gerekir) -->
+  <details class="settings-box">
+    <summary>Klasör ayarı</summary>
+    <div class="folder-row">
+      <input type="text" class="topic-input" placeholder="örn. dyatlov"
+             [(ngModel)]="folderValue" (keyup.enter)="saveFolder()" [disabled]="savingFolder() || locked()" />
+      <button class="run-btn" (click)="saveFolder()" [disabled]="savingFolder() || locked()">
+        @if (savingFolder()) {
+          <i class="ti ti-loader spin"></i>
+        } @else {
+          <i class="ti ti-device-floppy"></i>
+        }
+      </button>
+    </div>
+    <p class="hint">Dosyalar şuraya yazılır: <code class="path">{{ p.directory }}</code></p>
+  </details>
+} @else if (!loading() && error()) {
+  <p class="status error">{{ error() }}</p>
+}

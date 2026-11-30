@@ -1,0 +1,135 @@
+// Uygulama genelinde ortak kontroller (butonlar, giriş kutuları, rozetler).
+// Birden fazla bileşenin kullandığı her şey burada; bileşene özel stiller bileşende.
+
+%btn {
+  border: none;
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-decoration: none;
+
+  i { font-size: 16px; }
+  &:hover { opacity: 0.9; }
+  &:disabled { opacity: 0.5; cursor: default; }
+}
+.btn-primary { @extend %btn; background: var(--accent); color: var(--accent-ink); }
+.btn-secondary { @extend %btn; background: #232329; color: var(--text-dim); }
+.btn-warn { @extend %btn; background: #e0a94a; color: #2a1c05; }
+
+// Küçük kare ikon butonu (part kaydet, yeniden üret...)
+.run-btn {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+
+  i { font-size: 15px; }
+  &:hover { opacity: 0.9; }
+  &:disabled { opacity: 0.4; cursor: default; }
+
+  &.ghost {
+    background: transparent;
+    color: var(--text-muted);
+    border: 0.5px solid var(--border);
+    &:hover { color: var(--text); }
+  }
+}
+
+// Sıra numarası dairesi (adım ve part kartları)
+.order {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  background: #232329;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.part-label {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 8px 0 4px;
+}
+
+.part-editor {
+  width: 100%;
+  background: transparent;
+  border: 0.5px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+
+  &:focus { border-color: var(--accent); }
+  &:disabled { opacity: 0.5; }
+  &.prompt { color: var(--text-dim); font-style: italic; }
+  &::placeholder { color: #5f5f66; }
+}
+input.part-editor { padding: 9px 12px; }
+
+// Karakter sayacı (ör. 68/100); sınırı aşınca kırmızı
+.counter {
+  float: right;
+  font-variant-numeric: tabular-nums;
+  &.over { color: #e0736d; }
+}
+
+.card-actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.card-message { font-size: 13px; color: var(--text-muted); }
+
+.hint {
+  opacity: 0.6;
+  font-size: 0.85rem;
+  margin-top: 6px;
+}
+
+// Durum rozetleri (adım ve galeri kartları)
+.badge {
+  padding: 3px 11px;
+  border-radius: 20px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.status-PENDING { background: #232329; color: var(--text-muted); }
+.status-RUNNING { background: #16283a; color: var(--blue); }
+.status-DONE    { background: var(--green-bg); color: var(--green); }
+.status-FAILED  { background: #331616; color: #e0736d; }
+.status-SKIPPED { background: var(--accent-soft-bg); color: var(--accent-soft-text); }
+.status-WAITING { background: #33280f; color: #e0a94a; }
+
+.media-empty {
+  aspect-ratio: 16 / 9;
+  border: 0.5px dashed var(--border);
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+
+  &.small { aspect-ratio: auto; padding: 8px; }
+}
+
+.spin { display: inline-block; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

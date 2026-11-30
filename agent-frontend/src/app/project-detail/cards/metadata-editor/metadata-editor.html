@@ -1,0 +1,35 @@
+@if (project().metadata; as meta) {
+  <div class="meta-editor">
+    <label class="part-label">Başlık adayları (birini seç, istersen aşağıda düzelt)</label>
+    <div class="title-options">
+      @for (option of meta.titleOptions; track option) {
+        <button class="title-option" [class.selected]="option === title"
+                (click)="pickTitle(option)" [disabled]="locked()">{{ option }}</button>
+      }
+    </div>
+
+    <label class="part-label">Başlık
+      <span class="counter" [class.over]="title.length > TITLE_MAX">{{ title.length }}/{{ TITLE_MAX }}</span>
+    </label>
+    <input class="part-editor" [(ngModel)]="title" (ngModelChange)="dirty.set(true)" [disabled]="locked()" />
+
+    <label class="part-label">Açıklama
+      <span class="counter" [class.over]="description.length > DESCRIPTION_MAX">{{ description.length }}/{{ DESCRIPTION_MAX }}</span>
+    </label>
+    <textarea class="part-editor" rows="9" [(ngModel)]="description"
+              (ngModelChange)="dirty.set(true)" [disabled]="locked()"></textarea>
+
+    <label class="part-label">Etiketler (virgülle ayır)
+      <span class="counter" [class.over]="tagsLength() > TAGS_MAX">{{ tagsLength() }}/{{ TAGS_MAX }}</span>
+    </label>
+    <textarea class="part-editor prompt" rows="3" [(ngModel)]="tags"
+              (ngModelChange)="dirty.set(true)" [disabled]="locked()"></textarea>
+
+    <div class="card-actions">
+      <button class="btn-primary" (click)="save()" [disabled]="saving() || locked() || !dirty()">
+        <i class="ti ti-device-floppy"></i> {{ dirty() ? 'Kaydet' : 'Kaydedildi' }}
+      </button>
+      @if (message()) { <span class="card-message">{{ message() }}</span> }
+    </div>
+  </div>
+}

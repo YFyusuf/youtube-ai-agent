@@ -1,0 +1,10 @@
+<div class="thumb-grid" [class.vertical]="project().format === 'SHORT'">
+  @for (i of indexes(); track i) {
+    <button class="thumb" [class.selected]="i === project().thumbnailSelected"
+            (click)="select(i)" [disabled]="locked() || busy()">
+      <img [src]="url(i)" alt="Kapak adayı {{ i }}" loading="lazy" />
+      @if (i === project().thumbnailSelected) { <span class="thumb-badge"><i class="ti ti-check"></i> Seçili</span> }
+    </button>
+  }
+</div>
+@if (message()) { <p class="card-message thumb-message">{{ message() }}</p> }

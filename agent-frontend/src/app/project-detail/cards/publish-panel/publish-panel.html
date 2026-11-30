@@ -1,0 +1,69 @@
+@if (waiting()) {
+  <div class="publish-box">
+    <div class="choice">
+      <div class="choice-head"><i class="ti ti-player-play"></i> Hemen paylaş</div>
+      <div class="publish-row">
+        <button class="btn-secondary" (click)="copy(project().metadata?.title, 'Başlık')"><i class="ti ti-copy"></i> Başlığı kopyala</button>
+        <button class="btn-secondary" (click)="copy(project().metadata?.description, 'Açıklama')"><i class="ti ti-copy"></i> Açıklamayı kopyala</button>
+        <button class="btn-secondary" (click)="copy(project().metadata?.tags?.join(', '), 'Etiketler')"><i class="ti ti-copy"></i> Etiketleri kopyala</button>
+      </div>
+      <div class="publish-row">
+        <a class="btn-secondary" [href]="videoDownloadUrl()"><i class="ti ti-download"></i> Videoyu indir</a>
+        <a class="btn-secondary" [href]="thumbnailDownloadUrl()"><i class="ti ti-download"></i> Kapağı indir</a>
+        <a class="btn-secondary" href="https://studio.youtube.com" target="_blank" rel="noopener"><i class="ti ti-brand-youtube"></i> YouTube Studio'yu aç</a>
+      </div>
+      <ul class="checklist">
+        <li>Kitle: <strong>"Hayır, çocuklara özel değil"</strong></li>
+        <li class="important">Değiştirilmiş veya yapay içerik: <strong>EVET</strong> (klonlanmış ses + gerçekçi yapay görseller)</li>
+        <li>Video dili İngilizce · Kategori: Eğitim</li>
+        @if (project().format === 'SHORT') { <li>Aynı videoyu Instagram Reels'e de yükleyebilirsin.</li> }
+      </ul>
+      <ng-container *ngTemplateOutlet="linkForm" />
+    </div>
+
+    <div class="choice">
+      <div class="choice-head"><i class="ti ti-box"></i> Şimdi paylaşmayacağım: stoğa ekle</div>
+      <p class="choice-text">Video, kapak, başlık, açıklama, etiketler ve kontrol listesi Drive'da
+        <code>CuriosityStudio/stok</code> altındaki kendi klasörüne kopyalanır (telefondan da açabilirsin).
+        Ardından proje arşive taşınır. Yükleyince linki bu karta girersin; stok kopyası o zaman silinir.</p>
+      <div class="card-actions">
+        <button class="btn-secondary" (click)="addToStock()" [disabled]="stocking() || busy()">
+          <i class="ti" [class.ti-box]="!stocking()" [class.ti-loader-2]="stocking()" [class.spin]="stocking()"></i>
+          {{ stocking() ? 'Kopyalanıyor...' : 'Stoğa ekle' }}
+        </button>
+      </div>
+    </div>
+  </div>
+} @else if (stocked()) {
+  <div class="publish-box">
+    <div class="choice">
+      <div class="choice-head"><i class="ti ti-box"></i> Stokta</div>
+      <p class="choice-text">Paket burada: <code>{{ project().stockDir }}</code><br />
+        Yükleyince linki gir; video "Yayında" olur ve stok kopyası silinir (arşivde tam kopyası var).</p>
+      <ng-container *ngTemplateOutlet="linkForm" />
+    </div>
+  </div>
+} @else if (project().youtubeUrl) {
+  <div class="publish-box done">
+    <a [href]="project().youtubeUrl" target="_blank" rel="noopener"><i class="ti ti-brand-youtube"></i> {{ project().youtubeUrl }}</a>
+    @if (project().instagramUrl) {
+      <a [href]="project().instagramUrl" target="_blank" rel="noopener"><i class="ti ti-brand-instagram"></i> {{ project().instagramUrl }}</a>
+    }
+  </div>
+}
+
+<!-- Yayın linki formu: hemen paylaşırken de stoktan yüklerken de aynı -->
+<ng-template #linkForm>
+  <label class="part-label">YouTube linki</label>
+  <input class="part-editor" placeholder="https://www.youtube.com/watch?v=..." [(ngModel)]="youtubeUrl" />
+  @if (project().format === 'SHORT') {
+    <label class="part-label">Instagram linki (isteğe bağlı)</label>
+    <input class="part-editor" placeholder="https://www.instagram.com/reel/..." [(ngModel)]="instagramUrl" />
+  }
+  <div class="card-actions">
+    <button class="btn-primary" (click)="markPublished()" [disabled]="busy() || stocking() || !youtubeUrl.trim()">
+      <i class="ti ti-circle-check"></i> Yayınlandı olarak işaretle
+    </button>
+    @if (message()) { <span class="card-message">{{ message() }}</span> }
+  </div>
+</ng-template>

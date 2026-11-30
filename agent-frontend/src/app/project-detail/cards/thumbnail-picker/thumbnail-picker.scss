@@ -1,0 +1,32 @@
+.thumb-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 0 40px;
+  max-width: 900px;
+  // Short/Reels kapağı dikey (1080x1920)
+  &.vertical { max-width: 480px; img { aspect-ratio: 9 / 16; } }
+}
+.thumb {
+  position: relative;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #000;
+  cursor: pointer;
+  img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+  &.selected { border-color: var(--accent); }
+  &:disabled { cursor: default; }
+}
+.thumb-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+.thumb-message { margin: 8px 0 0 40px; }

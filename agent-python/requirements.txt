@@ -1,0 +1,19 @@
+fastapi
+uvicorn[standard]
+pydantic
+python-dotenv
+google-genai
+requests
+pillow          # kapak görseline yazı basma (THUMBNAIL)
+
+# TTS icin ayrica gerekli (buyuk paketler, GPU'ya gore torch surumu degisir):
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+#     (RTX 50 serisi icin cu128 sart; cu121 bu kartta calismaz. ONCE torch, SONRA coqui-tts)
+#   pip install coqui-tts
+
+# Short altyazısının kelime kelime sese oturması için (isteğe bağlı; yoksa tahmini zamanlama):
+#   pip install faster-whisper      (model small.en ~460 MB, ilk kullanımda iner; WHISPER_MODEL ile değişir)
+
+# Ücretli API sağlayıcıları (isteğe bağlı; kurulu değilse zincir bu halkaları atlar):
+#   pip install anthropic openai
+# Abonelik CLI'leri (npm): @anthropic-ai/claude-code, @openai/codex, @google/gemini-cli

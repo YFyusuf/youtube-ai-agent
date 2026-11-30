@@ -1,0 +1,146 @@
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 20px;
+  color: var(--text-muted);
+  text-decoration: none;
+  font-size: 13px;
+
+  i { font-size: 16px; }
+  &:hover { color: var(--text); }
+}
+
+.detail-header { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+h1 { font-size: 22px; font-weight: 500; margin: 0; color: var(--text); }
+.meta { color: var(--text-muted); font-size: 13px; margin: 4px 0 0; }
+.archived { color: var(--green); }
+.source-link { color: var(--accent-soft-text); text-decoration: none; &:hover { text-decoration: underline; } }
+.angle { max-width: 720px; line-height: 1.45; }
+
+.status { color: var(--text-muted); }
+.status.error { color: #e0736d; }
+
+// ===== Motor kontrolleri =====
+
+.control-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.mode-toggle {
+  display: inline-flex;
+  background: var(--panel);
+  border: 0.5px solid var(--border);
+  border-radius: 9px;
+  padding: 3px;
+
+  button {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    padding: 7px 14px;
+    border-radius: 7px;
+    font-size: 13px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+
+    &.active { background: var(--accent-soft-bg); color: var(--accent-soft-text); }
+    &:disabled { cursor: default; }
+  }
+}
+
+.actions { display: flex; gap: 8px; }
+
+.banner {
+  border-radius: 9px;
+  padding: 10px 14px;
+  font-size: 13px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  &.tone-info  { background: #16283a; color: var(--blue); }
+  &.tone-wait  { background: var(--accent-soft-bg); color: var(--accent-soft-text); }
+  &.tone-warn  { background: #33280f; color: #e0a94a; }
+  &.tone-error { background: #331616; color: #e0736d; }
+  &.tone-done  { background: var(--green-bg); color: var(--green); }
+}
+
+// ===== Adım kartları: üst satır + karta özel ekran + açılır log =====
+
+.step-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 28px; }
+.step-card {
+  background: var(--panel);
+  border: 0.5px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+
+  &.current { border-color: var(--blue); }
+}
+.step-row { display: flex; align-items: center; gap: 12px; }
+.step-name {
+  flex: 1;
+  color: var(--text);
+  font-weight: 500;
+  font-size: 14px;
+  text-decoration: none;
+  &:hover { color: var(--accent-soft-text); }
+}
+.duration { color: var(--text-muted); font-size: 12px; }
+
+.step-log {
+  margin: 10px 0 0 40px;
+  summary { cursor: pointer; color: var(--text-muted); font-size: 12px; }
+  pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text-dim);
+    background: #121215;
+    border-radius: 7px;
+    padding: 10px 12px;
+    margin: 8px 0 0;
+    max-height: 320px;
+    overflow: auto;
+  }
+}
+
+// ===== Klasör ayarı =====
+
+.settings-box {
+  margin-top: 28px;
+  summary { cursor: pointer; color: var(--text-muted); font-size: 13px; margin-bottom: 10px; }
+}
+.folder-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 420px;
+
+  .topic-input {
+    flex: 1;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: transparent;
+    color: inherit;
+  }
+}
+// Diskteki proje klasörü; uzun yollar taşmasın
+.path {
+  font-size: 12px;
+  word-break: break-all;
+  color: var(--text);
+}
