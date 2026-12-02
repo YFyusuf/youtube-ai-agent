@@ -8,8 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import render
-from render import (FADE, MOTION_ORDER, Scene, clip_lengths, find_music, find_outro,
-                    plan_scenes, render_video, RenderError)
+from render import (FADE, MIN_BEAT, MOTION_ORDER, Scene, beat_durations, clip_lengths, find_music,
+                    find_outro, plan_scenes, render_video, RenderError)
 
 HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
@@ -58,8 +58,62 @@ class PlanTest(unittest.TestCase):
             self.assertEqual("outro-voice-01.wav", find_outro(brand, 2)[1].name)
 
 
+
+class BeatCutTest(unittest.TestCase):
+    TEXT = "Nobody heard it. Why?"
+    BEATS = ["Nobody heard it.", "Why?"]
+
+    def test_each_image_starts_when_its_first_word_is_spoken(self):
+        heard = [(0.2, 0.6), (0.7, 1.0), (1.1, 1.4), (3.0, 3.5)]
+        durations, mode = beat_durations(self.BEATS, self.TEXT, 4.0, heard)
+        self.assertEqual("whisper", mode)
+        self.assertEqual([3.0, 1.0], durations)        # ilk görsel 0'dan, ikincisi "Why?" anında
+
+    def test_without_whisper_cuts_are_estimated_by_letters(self):
+        durations, mode = beat_durations(self.BEATS, self.TEXT, 4.0, None)
+        self.assertEqual("tahmini", mode)
+        self.assertAlmostEqual(4.0, sum(durations))
+        self.assertGreater(durations[0], durations[1])  # 3 kelime > 1 kelime
+
+    def test_edited_text_cannot_be_matched(self):
+        self.assertIsNone(beat_durations(self.BEATS, "Somebody heard it. Why?", 4.0, None))
+        self.assertIsNone(beat_durations(self.BEATS, self.TEXT, 0.5, None))   # her görsele yer yok
+
+    def test_every_image_stays_at_least_min_beat(self):
+        beats = ["a b", "c d", "e f"]
+        heard = [(0.0, 0.1), (0.1, 0.2), (0.2, 0.3), (0.3, 0.4), (0.4, 0.5), (0.5, 0.6)]
+        durations, _ = beat_durations(beats, "a b c d e f", 2.0, heard)
+        self.assertAlmostEqual(2.0, sum(durations))
+        self.assertTrue(all(d >= MIN_BEAT - 1e-9 for d in durations), durations)
+
+
+class SfxPlanTest(unittest.TestCase):
+    def test_hit_at_start_and_whoosh_just_before_each_cut(self):
+        w1, w2, hit = Path("whoosh-a.wav"), Path("whoosh-b.wav"), Path("hit.wav")
+        events = render.plan_sfx([1.0, 2.0, 1.5], [w1, w2], [hit], seed=0)
+        self.assertEqual((0.0, hit, render.HIT_DB, None), events[0])
+        self.assertEqual([1.0 - render.WHOOSH_LEAD, 3.0 - render.WHOOSH_LEAD], [round(e[0], 6) for e in events[1:]])
+        self.assertEqual([w1, w2], [e[1] for e in events[1:]])    # whoosh sesleri sırayla döner
+        self.assertEqual([], render.plan_sfx([2.0], [], [], seed=0))
+
+
 @unittest.skipUnless(HAS_FFMPEG, "ffmpeg yok")
 class RenderIntegrationTest(unittest.TestCase):
+    def test_default_sfx_are_generated_once_and_user_files_win(self):
+        with TemporaryDirectory() as d:
+            sfx = Path(d) / "sfx"
+            whooshes, hits = render.ensure_sfx(sfx)
+            self.assertEqual(["whoosh-default.wav"], [p.name for p in whooshes])
+            self.assertEqual(["hit-default.wav"], [p.name for p in hits])
+            self.assertGreater(float(probe(whooshes[0], "format=duration")), 0.3)
+            stamp = whooshes[0].stat().st_mtime_ns
+            render.ensure_sfx(sfx)
+            self.assertEqual(stamp, whooshes[0].stat().st_mtime_ns)     # yeniden üretilmez
+            other = Path(d) / "other"; other.mkdir()
+            make_tone(other / "whoosh-mine.wav", 0.5)
+            whooshes, _ = render.ensure_sfx(other)
+            self.assertEqual(["whoosh-mine.wav"], [p.name for p in whooshes])   # kullanıcının sesi kullanılır
+
     def test_full_render_with_outro_music_cache_and_single_scene_rerender(self):
         with TemporaryDirectory() as d:
             root = Path(d)
@@ -94,6 +148,20 @@ class RenderIntegrationTest(unittest.TestCase):
             make_image(root / "part-02.png", "yellow")
             once = render_video(parts, out, root / "render", 640, 360, brand, music, seed=3, workers=2)
             self.assertEqual(1, once["renderedScenes"])
+
+    def test_chosen_music_file_is_used_and_missing_one_is_a_readable_error(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            img, wav, track = root / "p.png", root / "p.wav", root / "chosen.wav"
+            make_image(img, "red")
+            make_tone(wav, 2.0)
+            make_tone(track, 3.0, 110)
+            part = [{"audio": str(wav), "image": str(img)}]
+            result = render_video(part, root / "v.mp4", root / "w", 640, 360, music_file=track)
+            self.assertEqual("chosen.wav", result["music"])
+            with self.assertRaises(RenderError) as ctx:
+                render_video(part, root / "x.mp4", root / "w", 640, 360, music_file=root / "yok.mp3")
+            self.assertIn("yok.mp3", str(ctx.exception))
 
     def test_vertical_output_and_no_outro(self):
         with TemporaryDirectory() as d:
@@ -154,6 +222,41 @@ class RenderIntegrationTest(unittest.TestCase):
             # "WHY?" sesteki gibi 3. saniyede belirir (tahmini dağıtım ~2.6 sn'de gösterirdi)
             self.assertIn("Dialogue: 0,0:00:03.00,", ass)
             self.assertIn("Dialogue: 0,0:00:00.20,", ass)
+
+    def test_fast_short_hard_cuts_on_the_first_word_of_each_beat(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            red, blue, wav = root / "r.png", root / "b.png", root / "p.wav"
+            ffmpeg("-f", "lavfi", "-i", "color=c=red:s=640x360", "-frames:v", 1, red)
+            ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=640x360", "-frames:v", 1, blue)
+            make_tone(wav, 4.0)
+            heard = [("Nobody", 0.2, 0.6), ("heard", 0.7, 1.0), ("it.", 1.1, 1.4), ("Why?", 3.0, 3.5)]
+            part = {"audio": str(wav), "images": [str(red), str(blue)], "text": "Nobody heard it. Why?",
+                    "beats": ["Nobody heard it.", "Why?"]}
+            out = root / "f.mp4"
+            with patch.object(render.transcribe, "word_times", return_value=heard):
+                result = render_video([part], out, root / "w", 360, 640, short=True, fast=True, sfx_dir=root / "sfx")
+            self.assertEqual("whisper", result["beatTiming"])
+            self.assertEqual(2, result["sfx"])          # açılış vuruşu + tek kesimde whoosh
+            self.assertAlmostEqual(4.0 + render.SHORT_TAIL, float(probe(out, "format=duration")), delta=0.15)
+            self.assertIn("H00D7FF", (root / "w" / "captions.ass").read_text(encoding="utf-8"))   # aktif kelime
+            self.assertAlmostEqual(4.0 + render.SHORT_TAIL, result["durationSeconds"], delta=0.05)
+
+            def rgb_at(t):
+                raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(out), "-frames:v", "1",
+                                      "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                                     capture_output=True).stdout
+                return raw[0], raw[2]
+            r, b = rgb_at(2.8)      # "Why?" (3.0 sn) öncesi: kırmızı, geçiş karışımı yok
+            self.assertGreater(r, 150); self.assertLess(b, 80)
+            r, b = rgb_at(3.2)      # "Why?" söylendi: sert kesimle mavi
+            self.assertLess(r, 80); self.assertGreater(b, 150)
+            # Belgesel Short (fast=False) aynı girdide eşit böler ve hızlı kesim bilgisi vermez
+            with patch.object(render.transcribe, "word_times", return_value=heard):
+                plain = render_video([part], root / "d.mp4", root / "w2", 360, 640, short=True, sfx_dir=root / "sfx")
+            self.assertIsNone(plain["beatTiming"])
+            self.assertEqual(0, plain["sfx"])           # belgesel Short'ta efekt yok
+            self.assertNotIn("H00D7FF", (root / "w2" / "captions.ass").read_text(encoding="utf-8"))
 
     def test_section_audio_is_shared_by_its_images(self):
         with TemporaryDirectory() as d:

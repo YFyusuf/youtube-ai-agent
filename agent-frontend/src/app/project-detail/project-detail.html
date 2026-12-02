@@ -12,6 +12,7 @@
       <h1>{{ p.topic }}</h1>
       <p class="meta">
         {{ p.channel?.name ?? 'Kanal yok' }} · {{ p.format === 'SHORT' ? 'Short / Reels' : 'Uzun video' }}
+        @if (p.episodeNumber) { · <a class="source-link" routerLink="/series"><i class="ti ti-books"></i> {{ p.episodeNumber }}. bölüm</a> }
         @if (p.archiveDir) { · <span class="archived" [title]="p.archiveDir"><i class="ti ti-archive"></i> Drive'da arşivlendi</span> }
         @if (p.sourceProjectId) {
           · <a class="source-link" [routerLink]="['/projects', p.sourceProjectId]"><i class="ti ti-link"></i> Uzun videodan türetildi</a>
@@ -98,6 +99,10 @@
         <!-- Karta özel ekranlar (./cards) -->
         @if (step.type === 'RENDER' && step.status === 'DONE') {
           <app-render-preview [projectId]="projectId" [version]="step.finishedAt" />
+        }
+        @if (step.type === 'RENDER' && !p.archiveDir) {
+          <app-music-picker [project]="p" [waiting]="step.status === 'WAITING'" [locked]="locked()"
+                            (changed)="apply($event)" (continued)="start()" />
         }
         @if (step.type === 'METADATA' && p.metadata) {
           <app-metadata-editor [project]="p" [locked]="locked()" (changed)="apply($event)" />

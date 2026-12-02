@@ -43,6 +43,13 @@ def _load(device: str):
     return _model
 
 
+def release() -> None:
+    """Modeli bellekten atar (ekran kartı ses motoruna lazım olduğunda); sonraki çağrı yeniden yükler."""
+    global _model, _device
+    _model = None
+    _device = None
+
+
 def current_device() -> str | None:
     """Son transkripsiyonun çalıştığı yer: "cuda" (ekran kartı) ya da "cpu"."""
     return _device

@@ -1,13 +1,16 @@
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChannelProfile, ChannelResponse, ProjectService, Voice, WorkspaceSummary } from '../services/project';
+import { ChannelProfile, ChannelResponse, ContentType, ProjectService, Voice, VoiceEngine, WorkspaceSummary } from '../services/project';
+import { CONTENT_TYPE_LABELS } from '../shared/labels';
 
 /** Kanal satırının düzenlenen hali (kaydedilene kadar). */
 interface ChannelDraft {
   channel: ChannelResponse;
   name: string;
   voiceFile: string;
+  voiceEngine: VoiceEngine;
+  contentType: ContentType;
   profile: ChannelProfile;
   saving: boolean;
   message: string | null;
@@ -54,6 +57,13 @@ export class Settings implements OnInit {
   uploadMessage = signal<{ text: string; error: boolean } | null>(null);
 
   readonly profileFields = PROFILE_FIELDS;
+  readonly voiceEngines: { value: VoiceEngine; label: string }[] = [
+    { value: 'QWEN', label: 'Qwen3-TTS (varsayılan)' },
+    { value: 'XTTS', label: 'XTTS v2 (ticari kullanıma kapalı lisans)' },
+  ];
+  readonly contentTypes = (Object.keys(CONTENT_TYPE_LABELS) as ContentType[])
+    .map(value => ({ value, label: CONTENT_TYPE_LABELS[value] }));
+  newContentType = signal<ContentType>('DOCUMENTARY');
   // Varsayılan profil metinleri (agent'tan); agent kapalıysa null
   defaults = signal<Record<string, string | boolean> | null>(null);
 
@@ -93,8 +103,8 @@ export class Settings implements OnInit {
   }
 
   private draftOf(channel: ChannelResponse): ChannelDraft {
-    return { channel, name: channel.name, voiceFile: channel.voiceFile, profile: { ...channel.profile },
-      saving: false, message: null, error: false };
+    return { channel, name: channel.name, voiceFile: channel.voiceFile, voiceEngine: channel.voiceEngine,
+      contentType: channel.contentType, profile: { ...channel.profile }, saving: false, message: null, error: false };
   }
 
   private patch(id: number, change: Partial<ChannelDraft>): void {
@@ -102,11 +112,17 @@ export class Settings implements OnInit {
   }
 
   isDirty(d: ChannelDraft): boolean {
-    return d.name.trim() !== d.channel.name || d.voiceFile !== d.channel.voiceFile;
+    return d.name.trim() !== d.channel.name || d.voiceFile !== d.channel.voiceFile
+      || d.voiceEngine !== d.channel.voiceEngine || d.contentType !== d.channel.contentType;
+  }
+
+  setContentType(d: ChannelDraft, contentType: ContentType): void {
+    this.patch(d.channel.id, { contentType, message: null });
   }
 
   setName(d: ChannelDraft, name: string): void { this.patch(d.channel.id, { name, message: null }); }
   setVoice(d: ChannelDraft, voiceFile: string): void { this.patch(d.channel.id, { voiceFile, message: null }); }
+  setEngine(d: ChannelDraft, voiceEngine: VoiceEngine): void { this.patch(d.channel.id, { voiceEngine, message: null }); }
 
   // ---- Kanal profili ----
   defaultText(key: ProfileText): string {
@@ -153,11 +169,13 @@ export class Settings implements OnInit {
   save(d: ChannelDraft): void {
     const name = d.name.trim() !== d.channel.name ? d.name.trim() : null;
     const voice = d.voiceFile !== d.channel.voiceFile ? d.voiceFile : null;
+    const engine = d.voiceEngine !== d.channel.voiceEngine ? d.voiceEngine : null;
+    const type = d.contentType !== d.channel.contentType ? d.contentType : null;
     this.patch(d.channel.id, { saving: true, message: null });
-    this.projectService.updateChannel(d.channel.id, name, voice).subscribe({
+    this.projectService.updateChannel(d.channel.id, name, voice, null, engine, type).subscribe({
       next: c => {
         this.drafts.update(list => list.map(x => x.channel.id === c.id
-          ? { ...this.draftOf(c), message: 'Kaydedildi. Yeni seslendirmeler bu sesi kullanır.' } : x));
+          ? { ...this.draftOf(c), message: 'Kaydedildi. Yeni seslendirmeler bu sesi ve motoru kullanır.' } : x));
       },
       error: err => this.patch(d.channel.id, { saving: false, message: this.errorText(err), error: true }),
     });
@@ -167,7 +185,7 @@ export class Settings implements OnInit {
     if (!this.newName().trim() || !this.newVoice()) return;
     this.creating.set(true);
     this.createMessage.set(null);
-    this.projectService.createChannel(this.newName().trim(), this.newVoice()).subscribe({
+    this.projectService.createChannel(this.newName().trim(), this.newVoice(), this.newContentType()).subscribe({
       next: c => {
         this.creating.set(false);
         this.newName.set('');

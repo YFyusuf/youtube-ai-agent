@@ -19,6 +19,6 @@ class TtsGenerateHandler implements PipelineStepHandler {
 
     @Override
     public Result execute(VideoProject project, RunOptions options) {
-        return media.generate(project, supportedType());
+        return media.generateVoices(project, options);
     }
 }

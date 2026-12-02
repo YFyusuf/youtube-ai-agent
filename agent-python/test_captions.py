@@ -63,6 +63,34 @@ class CaptionsTest(unittest.TestCase):
         self.assertIn("Dialogue: 0,0:01:01.50,0:01:02.25,Caption", text)
         self.assertIn("A (B) /C", text)
 
+    def test_chunks_know_when_each_word_starts(self):
+        text = "Nobody heard it. Then the door opened?"
+        times = [(0.1, 0.5), (0.6, 0.9), (1.0, 1.3), (6.0, 6.3), (6.4, 6.6), (6.7, 7.0), (7.1, 7.6)]
+        chunks = captions.plan_chunks(["Intro words.", text], [2.0, 8.0], [None, times])
+        # 2. part 2. saniyede başlar: zamanlar mutlak
+        self.assertEqual((8.0, 8.4, 8.7), chunks[2].word_starts)
+        # Tahmini zamanlamada da her kelimenin bir başı var, grup içinde sıralı
+        guessed = chunks[0]
+        self.assertEqual(2, len(guessed.word_starts))
+        self.assertAlmostEqual(guessed.start, guessed.word_starts[0])
+        self.assertLess(guessed.word_starts[0], guessed.word_starts[1])
+        self.assertLess(guessed.word_starts[1], guessed.end)
+
+    def test_active_word_is_highlighted_one_line_per_word(self):
+        chunk = captions.Chunk("nobody heard it", 1.0, 2.5, (1.0, 1.5, 2.0))
+        with TemporaryDirectory() as d:
+            lines = [l for l in captions.write_ass([chunk], Path(d) / "c.ass", 1080, 1920, highlight=True)
+                     .read_text(encoding="utf-8").splitlines() if l.startswith("Dialogue")]
+            plain = [l for l in captions.write_ass([chunk], Path(d) / "p.ass", 1080, 1920)
+                     .read_text(encoding="utf-8").splitlines() if l.startswith("Dialogue")]
+        self.assertEqual(3, len(lines))
+        self.assertTrue(lines[1].startswith("Dialogue: 0,0:00:01.50,0:00:02.00,"), lines[1])
+        self.assertIn("NOBODY {\\c&H00D7FF&}HEARD{\\c&HFFFFFF&} IT", lines[1])
+        self.assertIn("fscx112", lines[0])              # grup sadece ilk belirişte büyür
+        self.assertNotIn("fscx112", lines[1])
+        self.assertEqual(1, len(plain))                   # belgesel Short: eskisi gibi tek satır
+        self.assertNotIn("H00D7FF", plain[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,9 @@ pillow          # kapak görseline yazı basma (THUMBNAIL)
 #   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
 #     (RTX 50 serisi icin cu128 sart; cu121 bu kartta calismaz. ONCE torch, SONRA coqui-tts)
 #   pip install coqui-tts
+#   Qwen3-TTS (varsayilan ses motoru, Apache-2.0; torch'u degistirmesin diye kilitli kur):
+#   pip install qwen-tts -c constraints.txt   (constraints.txt: torch==2.8.0+cu128 / torchaudio==2.8.0+cu128)
+#     model Qwen/Qwen3-TTS-12Hz-1.7B-Base ilk kullanimda iner (~4 GB, ~6,5 GB ekran karti bellegi)
 
 # Short altyazısının kelime kelime sese oturması için (isteğe bağlı; yoksa tahmini zamanlama):
 #   pip install faster-whisper      (model small.en ~460 MB, ilk kullanımda iner; WHISPER_MODEL ile değişir)

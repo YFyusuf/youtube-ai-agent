@@ -66,6 +66,8 @@ public class ScriptPartService {
         if (Objects.equals(part.getText(), text.trim())) return part;
         part.setText(text.trim());
         part.setAudioFile(null);
+        // Cümleler değişti: eski gerilim anları artık yanlış cümleyi gösterir; bu bölüm ansız kalır
+        PartCues.set(part, java.util.List.of());
         PipelineState.invalidate(project, EnumSet.of(StepType.VOICE));
         // Metinden türetilmiş komutlar artık eski metni anlatıyor
         boolean discarded = false;

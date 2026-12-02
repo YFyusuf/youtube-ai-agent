@@ -6,6 +6,9 @@ Zamanlama iki yoldan biriyle:
      ("nineteen seventy-four" -> "1974") o kelimenin zamanı komşulardan hesaplanır.
   2. Whisper yoksa: bölümün ses süresi kelimelere harf sayısı + noktalama
      duraklamasıyla orantılı dağıtılır (tahmini; uzun bölümde sona doğru kayabilir).
+
+Hızlı kesim (highlight=True): grup ekranda dururken o an söylenen kelime sarı yanar
+(karaoke gibi); grup yine tek seferde belirir, kelime değiştikçe sadece renk kayar.
 """
 from __future__ import annotations
 
@@ -21,6 +24,8 @@ PAUSE_STOP = 8              # cümle sonundan sonraki duraklama
 EDGE_SILENCE = 0.12         # XTTS'in part başında/sonunda bıraktığı sessizlik (sn)
 MIN_MATCH = 0.5             # Whisper kelimelerinin en az yarısı eşleşmezse zamanlamaya güvenilmez
 HOLD_GAP = 0.6              # gruplar arası bu kadar kısa boşlukta yazı ekranda kalır (titremesin)
+HIGHLIGHT = "&H00D7FF&"     # aktif kelime rengi (ASS BGR sırası): altın sarısı #FFD700
+BASE = "&HFFFFFF&"          # diğer kelimeler beyaz (stil rengiyle aynı)
 
 # Dikey 1080x1920 tuval; yazı alt-ortada, telefondaki başlık/buton alanının üstünde
 HEADER = """[Script Info]
@@ -44,6 +49,8 @@ class Chunk:
     text: str
     start: float
     end: float
+    # Gruptaki her kelimenin başlangıç zamanı (mutlak, sn); aktif kelime vurgusu için
+    word_starts: tuple[float, ...] = ()
 
 
 def split_words(text: str) -> list[list[str]]:
@@ -126,7 +133,7 @@ def plan_chunks(texts: list[str], durations: list[float],
             total = sum(weight(g) for g in groups)
             for g in groups:
                 length = span * weight(g) / total
-                chunks.append(Chunk(" ".join(g), start, start + length))
+                chunks.append(Chunk(" ".join(g), start, start + length, _spread(g, start, length)))
                 start += length
         offset += duration
     return chunks
@@ -135,9 +142,10 @@ def plan_chunks(texts: list[str], durations: list[float],
 def _timed_groups(groups: list[list[str]], times: list[tuple[float, float]], offset: float,
                   duration: float) -> list[Chunk]:
     """Grup, ilk kelimesi söylenince belirir; son kelimesi bitince (kısa boşlukta bir sonrakine kadar) kalır."""
-    spans, k = [], 0
+    spans, firsts, k = [], [], 0
     for g in groups:
         spans.append((times[k][0], times[k + len(g) - 1][1]))
+        firsts.append(k)
         k += len(g)
     result = []
     for n, (g, (start, end)) in enumerate(zip(groups, spans)):
@@ -147,8 +155,23 @@ def _timed_groups(groups: list[list[str]], times: list[tuple[float, float]], off
         else:
             end = end + 0.2
         end = min(max(end, start + 0.1), duration)
-        result.append(Chunk(" ".join(g), offset + start, offset + end))
+        # Kelime başları grubun içinde kalsın ve sırası bozulmasın
+        starts, last = [], start
+        for i in range(len(g)):
+            last = min(max(times[firsts[n] + i][0], last), end)
+            starts.append(offset + last)
+        result.append(Chunk(" ".join(g), offset + start, offset + end, tuple(starts)))
     return result
+
+
+def _spread(words: list[str], start: float, length: float) -> tuple[float, ...]:
+    """Tahmini zamanlama: grubun süresi kelimelere harf sayısıyla dağıtılır."""
+    total = sum(len(w) + 1 for w in words)
+    starts, t = [], start
+    for w in words:
+        starts.append(t)
+        t += length * (len(w) + 1) / total
+    return tuple(starts)
 
 
 def clean(text: str) -> str:
@@ -161,12 +184,28 @@ def stamp(seconds: float) -> str:
     return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
 
 
-def write_ass(chunks: list[Chunk], out: Path, width: int, height: int, font: str = "Arial Black") -> Path:
-    size = round(width * 0.095)       # 1080 genişlikte ~103 px: telefonda rahat okunur
+def write_ass(chunks: list[Chunk], out: Path, width: int, height: int, font: str = "Arial Black",
+              highlight: bool = False) -> Path:
+    size = round(width * 0.075)       # 1080 genişlikte ~81 px: okunur ama görüntüyü kapatmaz
+    # Alt kenar ekranın ~%78'inde: TikTok/Reels'in alttaki açıklama/kullanıcı adı bandının hemen üstü
     header = HEADER.format(w=width, h=height, font=font, size=size, outline=round(size * 0.09),
-                           margin_x=round(width * 0.09), margin_v=round(height * 0.30))
+                           margin_x=round(width * 0.09), margin_v=round(height * 0.22))
     # Her grup kısa bir büyüme ile belirir (dikkat çeker, göz yormaz)
     pop = r"{\fscx112\fscy112\t(0,90,\fscx100\fscy100)}"
-    lines = [f"Dialogue: 0,{stamp(c.start)},{stamp(c.end)},Caption,,0,0,0,,{pop}{clean(c.text)}" for c in chunks]
+    lines = []
+    for c in chunks:
+        words = c.text.split()
+        if not highlight or len(c.word_starts) != len(words):
+            lines.append(f"Dialogue: 0,{stamp(c.start)},{stamp(c.end)},Caption,,0,0,0,,{pop}{clean(c.text)}")
+            continue
+        # Kelime başına bir satır: aynı grup, sadece o an söylenen kelime sarı; büyüme sadece ilkinde
+        bounds = list(c.word_starts) + [c.end]
+        for i in range(len(words)):
+            start, end = (c.start if i == 0 else bounds[i]), bounds[i + 1]
+            if round(end * 100) <= round(start * 100) and i + 1 < len(words):
+                continue        # çok kısa kelime (aynı santisaniye): bir sonraki kelime devralır
+            text = " ".join((f"{{\\c{HIGHLIGHT}}}{clean(w)}{{\\c{BASE}}}" if k == i else clean(w))
+                            for k, w in enumerate(words))
+            lines.append(f"Dialogue: 0,{stamp(start)},{stamp(end)},Caption,,0,0,0,,{pop if i == 0 else ''}{text}")
     out.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out

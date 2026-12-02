@@ -33,8 +33,10 @@ public class ShortDerivationController {
         return shorts.generateIdeas(id, allowPaidApi);
     }
 
+    // channelId verilmezse Short kaynağın kanalında açılır
     @PostMapping
-    public ProjectResponse create(@PathVariable Long id, @RequestBody ShortDerivationService.Idea idea) {
-        return ProjectResponse.from(shorts.createShort(id, idea));
+    public ProjectResponse create(@PathVariable Long id, @RequestBody ShortDerivationService.Idea idea,
+                                  @RequestParam(required = false) Long channelId) {
+        return ProjectResponse.from(shorts.createShort(id, idea, channelId));
     }
 }

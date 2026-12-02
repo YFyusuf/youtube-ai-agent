@@ -1,0 +1,157 @@
+<div class="page-header">
+  <h1>Diziler</h1>
+  <p class="subtitle">Dizi kanallarının hikâyeleri ve karakterleri</p>
+</div>
+
+@if (loadError()) {
+  <p class="status error">{{ loadError() }}</p>
+}
+
+<!-- Yeni dizi -->
+<section class="panel">
+  <h2><i class="ti ti-plus"></i> Yeni dizi</h2>
+  @if (seriesChannels().length === 0) {
+    <p class="section-hint">Dizi eklemek için önce bir kanalın içerik türünü <b>Dizi</b> yap:
+      <a routerLink="/settings">Ayarlar &gt; Kanallar</a>.</p>
+  } @else {
+    <div class="add-row">
+      <select class="part-editor" [ngModel]="newChannelId()" (ngModelChange)="newChannelId.set($event)">
+        @for (c of seriesChannels(); track c.id) { <option [ngValue]="c.id">{{ c.name }}</option> }
+      </select>
+      <input class="part-editor" placeholder="Dizi adı (ör. The Hollow)" maxlength="80"
+             [ngModel]="newName()" (ngModelChange)="newName.set($event)" (keyup.enter)="createSeries()" />
+      <button class="btn-primary" (click)="createSeries()" [disabled]="busy() || !newName().trim()">
+        <i class="ti ti-plus"></i> Dizi ekle
+      </button>
+    </div>
+  }
+  @if (createMessage(); as m) { <p class="card-message" [class.error-text]="m.error">{{ m.text }}</p> }
+</section>
+
+@for (d of drafts(); track d.series.id) {
+  <section class="panel">
+    <div class="series-head">
+      <h2><i class="ti ti-books"></i> {{ d.series.name }}</h2>
+      <span class="meta">{{ d.series.channelName }} · {{ d.series.episodeCount }} bölüm</span>
+    </div>
+
+    <div class="series-fields">
+      <label>
+        <span class="part-label">Ad</span>
+        <input class="part-editor" [(ngModel)]="d.name" maxlength="80" />
+      </label>
+      <label>
+        <span class="part-label">Dünya ve hikâye özeti <span class="field-hint">— İngilizce; her bölümün senaryo yazarı bunu okur</span></span>
+        <textarea class="part-editor" rows="4" [(ngModel)]="d.premise"
+                  placeholder="A coastal town where people wake up missing one memory each night..."></textarea>
+      </label>
+      <div class="card-actions">
+        <button class="btn-secondary danger" (click)="deleteSeries(d)" [disabled]="d.series.episodeCount > 0"
+                [title]="d.series.episodeCount > 0 ? 'Bölümü olan dizi silinemez' : 'Diziyi sil'">
+          <i class="ti ti-trash"></i> Sil
+        </button>
+        <button class="btn-primary" (click)="saveSeries(d)" [disabled]="!seriesDirty(d) || !d.name.trim()">
+          <i class="ti ti-device-floppy"></i> Kaydet
+        </button>
+      </div>
+      @if (d.message) { <p class="card-message" [class.error-text]="d.error">{{ d.message }}</p> }
+    </div>
+
+    <h3>Karakterler</h3>
+    @if (d.characters.length === 0) {
+      <p class="section-hint">Henüz karakter yok. Senaryoda replikler karakter etiketiyle yazılacak (ör. [MIRA]).</p>
+    }
+    <div class="characters">
+      @for (c of d.characters; track c.character.id) {
+        <div class="character">
+          <div class="character-head">
+            <input class="part-editor name" [(ngModel)]="c.input.name" maxlength="80" />
+            <code title="Senaryodaki etiket; sonradan değişmez">[{{ c.character.tag }}]</code>
+          </div>
+          <label>
+            <span class="part-label">Görünüş <span class="field-hint">— İngilizce, görsel için</span></span>
+            <textarea class="part-editor" rows="2" [(ngModel)]="c.input.appearance"
+                      placeholder="woman in her 30s, pale, short black hair, red scarf"></textarea>
+          </label>
+          <label>
+            <span class="part-label">Kişilik ve konuşma tarzı</span>
+            <textarea class="part-editor" rows="2" [(ngModel)]="c.input.personality"
+                      placeholder="quiet, suspicious, speaks in short sentences"></textarea>
+          </label>
+          <label>
+            <span class="part-label">Ses tarifi <span class="field-hint">— karakter sesi bundan üretilecek</span></span>
+            <textarea class="part-editor" rows="2" [(ngModel)]="c.input.voiceDescription"
+                      placeholder="young woman, low and calm voice, slight rasp"></textarea>
+          </label>
+          <!-- Karakter kartı görseli: onaylı görsel + adaylar -->
+          <div class="portrait">
+            @if (c.character.hasImage) {
+              <img [src]="imageUrl(c)" alt="{{ c.character.name }} onaylı görsel" />
+            } @else {
+              <div class="portrait-empty"><i class="ti ti-user"></i> Onaylı görsel yok</div>
+            }
+          </div>
+          <button class="btn-secondary" (click)="generateImage(d, c)"
+                  [disabled]="c.generating || !c.character.appearance"
+                  [title]="c.character.appearance ? 'fal.ai Seedream ile yeni aday (~$0,03)' : 'Önce görünüş tarifini yaz ve kaydet'">
+            <i class="ti" [class.ti-sparkles]="!c.generating" [class.ti-loader-2]="c.generating" [class.spin]="c.generating"></i>
+            {{ c.generating ? 'Üretiliyor (20-40 sn)...' : 'Görsel üret (~$0,03)' }}
+          </button>
+          @if (c.candidates.length) {
+            <div class="candidates">
+              @for (file of c.candidates; track file) {
+                <div class="candidate">
+                  <img [src]="candidateUrl(c, file)" alt="Görsel adayı" loading="lazy" />
+                  <button class="btn-secondary small" (click)="approveImage(d, c, file)">
+                    <i class="ti ti-check"></i> Onayla
+                  </button>
+                </div>
+              }
+            </div>
+          }
+          <!-- Karakter kartı sesi: onaylı ses + adaylar (ses tarifinden, yerelde üretilir) -->
+          <div class="voice">
+            @if (c.character.hasVoice) {
+              <span class="part-label">Onaylı ses</span>
+              <audio controls preload="none" [src]="voiceUrl(c)"></audio>
+            }
+            <button class="btn-secondary" (click)="generateVoice(d, c)"
+                    [disabled]="c.voicing || !c.character.voiceDescription"
+                    [title]="c.character.voiceDescription ? 'Ses tarifinden yeni aday (yerelde, ücretsiz)' : 'Önce ses tarifini yaz ve kaydet'">
+              <i class="ti" [class.ti-microphone]="!c.voicing" [class.ti-loader-2]="c.voicing" [class.spin]="c.voicing"></i>
+              {{ c.voicing ? 'Ses üretiliyor (~30 sn)...' : 'Ses üret' }}
+            </button>
+            @for (file of c.voiceCandidates; track file) {
+              <div class="voice-candidate">
+                <audio controls preload="none" [src]="voiceCandidateUrl(c, file)"></audio>
+                <button class="btn-secondary small" (click)="approveVoice(d, c, file)">
+                  <i class="ti ti-check"></i> Onayla
+                </button>
+              </div>
+            }
+          </div>
+          <div class="character-state">
+            <span [class.ok]="c.character.hasImage"><i class="ti" [class.ti-photo]="true"></i>
+              {{ c.character.hasImage ? 'Görsel onaylı' : 'Görsel yok' }}</span>
+            <span [class.ok]="c.character.hasVoice"><i class="ti ti-microphone"></i>
+              {{ c.character.hasVoice ? 'Ses onaylı' : 'Ses yok' }}</span>
+          </div>
+          <div class="card-actions">
+            <button class="btn-secondary danger" (click)="deleteCharacter(d, c)"><i class="ti ti-trash"></i></button>
+            <button class="btn-primary" (click)="saveCharacter(d, c)" [disabled]="!characterDirty(c) || !c.input.name.trim()">
+              <i class="ti ti-device-floppy"></i> Kaydet
+            </button>
+          </div>
+          @if (c.message) { <p class="card-message" [class.error-text]="c.error">{{ c.message }}</p> }
+        </div>
+      }
+    </div>
+    <div class="add-row">
+      <input class="part-editor" placeholder="Yeni karakter adı" maxlength="80" [(ngModel)]="d.newCharacter"
+             (keyup.enter)="addCharacter(d)" />
+      <button class="btn-secondary" (click)="addCharacter(d)" [disabled]="!d.newCharacter.trim()">
+        <i class="ti ti-user-plus"></i> Karakter ekle
+      </button>
+    </div>
+  </section>
+}

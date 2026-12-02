@@ -4,10 +4,12 @@ import com.curiosity.agent_backend.agent.AgentGateway;
 import com.curiosity.agent_backend.domain.PartImage;
 import com.curiosity.agent_backend.domain.ScriptPart;
 import com.curiosity.agent_backend.domain.StepType;
+import com.curiosity.agent_backend.domain.VideoFormat;
 import com.curiosity.agent_backend.domain.VideoProject;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /** RENDER adımı: part ses + görsellerini sırayla final videoya kurgular (iş Python'da, ffmpeg). */
@@ -16,11 +18,13 @@ class RenderHandler implements PipelineStepHandler {
     private final AgentGateway agent;
     private final ScriptPartService parts;
     private final OutputPaths paths;
+    private final MusicService music;
 
-    RenderHandler(AgentGateway agent, ScriptPartService parts, OutputPaths paths) {
+    RenderHandler(AgentGateway agent, ScriptPartService parts, OutputPaths paths, MusicService music) {
         this.agent = agent;
         this.parts = parts;
         this.paths = paths;
+        this.music = music;
     }
 
     @Override
@@ -34,6 +38,9 @@ class RenderHandler implements PipelineStepHandler {
         if (current.isEmpty()) return Result.failed("Part yok. Önce SPLIT çalıştırılmalı.");
         var renderParts = new ArrayList<AgentGateway.RenderPart>();
         var imagesByPart = parts.imagesByPart(current);
+        // Hızlı kesim sadece FAST kanalın Short'unda; uzun video her zaman belgesel kurgusu
+        boolean fast = project.getFormat() == VideoFormat.SHORT
+                && project.getChannel() != null && project.getChannel().isFastEdit();
         for (ScriptPart part : current) {
             if (part.getAudioFile() == null)
                 return Result.failed("Part " + part.getOrderIndex() + " için ses yok. Önce seslendirmeyi tamamla.");
@@ -41,14 +48,33 @@ class RenderHandler implements PipelineStepHandler {
             if (images.isEmpty() || images.stream().anyMatch(i -> i.getFile() == null))
                 return Result.failed("Part " + part.getOrderIndex() + " için görsel eksik. Önce görselleri tamamla.");
             renderParts.add(new AgentGateway.RenderPart(part.getAudioFile(),
-                    images.stream().map(PartImage::getFile).toList(), part.getText()));
+                    images.stream().map(PartImage::getFile).toList(), part.getText(), beatTexts(images, fast),
+                    PartCues.forRender(part)));
         }
+        // Fon müziği kullanıcı onayı olmadan eklenmez: seçilene kadar adım bekler (tam otomatikte bile)
+        if (project.getMusicChoice() == null)
+            return Result.waiting("Müzik seçimi bekleniyor: bu adımın altındaki Müzik kartından bir parça seç "
+                    + "ya da müziksiz devam et. Seçince kurgu kaldığı yerden başlar.");
         var format = project.getFormat();
         var result = agent.render(new AgentGateway.RenderJob(
                 renderParts, paths.finalVideo(project), paths.renderDir(project),
                 format.width(), format.height(),
-                paths.brandDir(project.getChannel()), paths.musicDir(), project.getId(), format.name()));
+                paths.brandDir(project.getChannel()), null, project.getId(), format.name(),
+                fast ? "FAST" : "DOCUMENTARY", paths.sfxDir(), music.renderFile(project), paths.cueLibraryDir()));
         return Result.done(describe(result));
+    }
+
+    // Vuruş metinleri görsellerle aynı sırada; biri bile eksikse (eski plan) null -> agent eşit böler
+    private static List<String> beatTexts(List<PartImage> images, boolean fast) {
+        if (!fast || images.stream().anyMatch(i -> i.getBeatText() == null || i.getBeatText().isBlank())) return null;
+        return images.stream().map(PartImage::getBeatText).toList();
+    }
+
+    private static String beatTimingText(String timing) {
+        if ("whisper".equals(timing)) return "her görsel kendi vuruşunun ilk kelimesinde (Whisper)";
+        if ("kısmen whisper".equals(timing)) return "vuruş başında (bazı bölümler tahmini)";
+        if ("tahmini".equals(timing)) return "vuruş başında, tahmini (Whisper yok)";
+        return "eşit aralıklı (vuruş metinleri bölüm metnine uymuyor; görsel planını yeniden çalıştır)";
     }
 
     // Whisper yoksa altyazı tahmini zamanlanır; kullanıcı nasıl düzelteceğini görsün
@@ -74,7 +100,10 @@ class RenderHandler implements PipelineStepHandler {
                     ? "Altyazı: " + r.captions() + " satır, zamanlama: " + timingText(r.captionTiming()) + deviceText(r.captionDevice())
                             + "; açılış/outro yok (Short)\n"
                     : "Outro: " + (r.outro() ? "eklendi" : "yok (assets/brand altında outro.png + outro-voice-*.wav yok)") + "\n")
-                + "Fon müziği: " + (r.music() != null ? r.music() : "yok (assets/music klasörü boş)") + "\n"
+                + (r.beatTiming() != null ? "Hızlı kesim: " + beatTimingText(r.beatTiming()) + "\n" : "")
+                + (r.sfx() > 0 ? "Ses efekti: " + r.sfx() + " (geçişlerde whoosh, açılışta vuruş; assets/sfx)\n" : "")
+                + (r.cues() > 0 ? "Gerilim anı: " + r.cues() + " (duraklamada ses; assets/library/sfx)\n" : "")
+                + "Fon müziği: " + (r.music() != null ? r.music() : "yok (müziksiz seçildi)") + "\n"
                 + "Kodlayıcı: " + ("h264_nvenc".equals(r.encoder()) ? "ekran kartı (NVENC)" : "işlemci (libx264)") + "\n"
                 + "Dosya: " + r.file();
     }

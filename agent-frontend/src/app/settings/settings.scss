@@ -31,12 +31,15 @@ h2 {
   border-top: 0.5px solid var(--border);
   padding: 12px 0;
 }
+// Dar pencerede alanlar alt satıra taşar (ad, ses, motor, tür, kaydet)
 .channel-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
-  align-items: end;
+  align-items: flex-end;
   .part-label { margin-top: 0; }
+  label { flex: 1 1 170px; min-width: 0; }
+  .save { flex: none; }
 }
 .channel-meta {
   display: flex;

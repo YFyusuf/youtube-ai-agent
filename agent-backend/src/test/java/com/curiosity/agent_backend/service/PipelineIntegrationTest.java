@@ -60,7 +60,7 @@ class PipelineIntegrationTest {
         var project = project();
         var old = splitOne(project, "Old.");
         var file = Files.writeString(directory.resolve("voice.wav"), "original");
-        when(agent.generateTts(anyString(), anyString(), anyString(), eq(1), isNull()))
+        when(agent.generateTts(anyString(), anyString(), anyString(), anyString(), eq(1), isNull()))
                 .thenReturn(new AgentGateway.Media(file.toString()));
         media.regenerateAudio(old.getId());
         var completed = steps.findByProjectIdOrderByOrderIndexAsc(project.getId());
@@ -101,7 +101,7 @@ class PipelineIntegrationTest {
         assertEquals(List.of(1, 2, 3, 4, 5), images.stream().map(PartImage::getOrderIndex).toList());
         when(agent.generateImage(anyString(), anyString(), eq(1), isNull(), eq("LONG"), anyInt(), any()))
                 .thenReturn(new AgentGateway.Media("pic"));
-        when(agent.generateTts(anyString(), anyString(), anyString(), eq(1), isNull())).thenReturn(new AgentGateway.Media("voice"));
+        when(agent.generateTts(anyString(), anyString(), anyString(), anyString(), eq(1), isNull())).thenReturn(new AgentGateway.Media("voice"));
         images.forEach(i -> media.regenerateImage(i.getId()));
         verify(agent).generateImage("auto-3", outputPaths.directory(projects.getProject(project.getId()), "images"),
                 1, null, "LONG", 3, profile());
@@ -137,7 +137,7 @@ class PipelineIntegrationTest {
         complete(project, StepType.VISUAL_PROMPTS); // IMAGES'in ön koşulu
         var audio = Files.writeString(directory.resolve("audio.wav"), "original");
         var image = directory.resolve("missing.jpg");
-        when(agent.generateTts(anyString(), anyString(), anyString(), eq(1), isNull()))
+        when(agent.generateTts(anyString(), anyString(), anyString(), anyString(), eq(1), isNull()))
                 .thenReturn(new AgentGateway.Media(audio.toString())).thenThrow(new AgentException());
         var made = new AgentGateway.Media(image.toString());
         when(agent.generateImage(anyString(), anyString(), eq(1), isNull(), eq("LONG"), anyInt(), any()))
@@ -203,7 +203,7 @@ class PipelineIntegrationTest {
         var project = project();
         var part = splitOne(project, "Only.");
         var voice = Files.writeString(directory.resolve("v.wav"), "x");
-        when(agent.generateTts(anyString(), anyString(), anyString(), eq(1), isNull()))
+        when(agent.generateTts(anyString(), anyString(), anyString(), anyString(), eq(1), isNull()))
                 .thenReturn(new AgentGateway.Media(voice.toString()));
         media.regenerateAudio(part.getId());
         complete(project, StepType.VOICE);
@@ -324,7 +324,7 @@ class PipelineIntegrationTest {
         var image = Files.createDirectories(local.resolve("images")).resolve("part-01-01.jpg");
         Files.writeString(audio, "voice");
         Files.writeString(image, "picture");
-        when(agent.generateTts(anyString(), anyString(), anyString(), eq(1), isNull()))
+        when(agent.generateTts(anyString(), anyString(), anyString(), anyString(), eq(1), isNull()))
                 .thenReturn(new AgentGateway.Media(audio.toString()));
         when(agent.generateImage(anyString(), anyString(), eq(1), isNull(), eq("LONG"), anyInt(), any()))
                 .thenReturn(new AgentGateway.Media(image.toString()));
@@ -569,13 +569,13 @@ class PipelineIntegrationTest {
         assertEquals(StepStatus.DONE, imagesRun.getStatus());
         assertTrue(imagesRun.getLog().contains("10 görsel hazır (2 bölüm)"), imagesRun.getLog());
         var tts = id(project, StepType.VOICE);
-        when(agent.generateTts(eq("A."), anyString(), anyString(), eq(1), isNull())).thenReturn(new AgentGateway.Media("first"));
-        when(agent.generateTts(eq("B."), anyString(), anyString(), eq(2), isNull()))
+        when(agent.generateTts(eq("A."), anyString(), anyString(), anyString(), eq(1), isNull())).thenReturn(new AgentGateway.Media("first"));
+        when(agent.generateTts(eq("B."), anyString(), anyString(), anyString(), eq(2), isNull()))
                 .thenThrow(new AgentException()).thenReturn(new AgentGateway.Media("second"));
         assertEquals(StepStatus.FAILED, pipeline.runStep(tts).getStatus());
         var first = parts.getParts(project.getId()).getFirst();
         assertEquals("first", first.getAudioFile());
-        when(agent.generateTts(eq("A."), anyString(), anyString(), eq(1), eq("first"))).thenReturn(new AgentGateway.Media("first"));
+        when(agent.generateTts(eq("A."), anyString(), anyString(), anyString(), eq(1), eq("first"))).thenReturn(new AgentGateway.Media("first"));
         assertEquals(StepStatus.DONE, pipeline.runStep(tts).getStatus());
         // Tek görselin komutu değişti: sadece o görsel silinir, ses kalır
         var image = parts.imagesOf(first.getId()).get(2);
@@ -592,5 +592,98 @@ class PipelineIntegrationTest {
         when(agent.splitScript("A. B.", "LONG")).thenReturn(new AgentGateway.Split(List.of(""), 1, "auto"));
         assertEquals(StepStatus.FAILED, pipeline.runStep(splitId).getStatus());
         assertEquals("Changed.", parts.getParts(project.getId()).getFirst().getText());
+    }
+
+    @Autowired MusicService music;
+
+    @Test void voicePlansTensionCuesPausesThereAndRenderGetsTheirTimes() {
+        var project = project();
+        state.saveScript(id(project, StepType.SCRIPT), "A. B. C. D.");
+        when(agent.splitScript("A. B. C. D.", "LONG")).thenReturn(new AgentGateway.Split(List.of("A. B.", "C. D."), 2, "auto"));
+        assertEquals(StepStatus.DONE, pipeline.runStep(id(project, StepType.SPLIT)).getStatus());
+        when(agent.planCues(eq("Test"), eq(List.of("A. B.", "C. D.")), eq("LONG"), endsWith("/assets/library/sfx"), any(), eq(false)))
+                .thenReturn(new AgentGateway.CuePlan(List.of(List.of(new AgentGateway.CueSpot(1, "impact")), List.of()), 1.6, null));
+        when(agent.speakWithPauses(eq("A. B."), anyString(), anyString(), anyString(), eq(1), isNull(), eq(List.of(1)), eq(1.6)))
+                .thenReturn(new AgentGateway.Speech("a1.wav", List.of(2.5)));
+        when(agent.generateTts(eq("C. D."), anyString(), anyString(), anyString(), eq(2), isNull())).thenReturn(new AgentGateway.Media("a2.wav"));
+        var voice = pipeline.runStep(id(project, StepType.VOICE));
+        assertEquals(StepStatus.DONE, voice.getStatus(), voice.getLog());
+        assertTrue(voice.getLog().contains("Gerilim anı: 1 (impact)"), voice.getLog());
+
+        // Yeniden çalışınca plan tekrar yapılmaz; sesler önbellekten, zamanlar korunur
+        when(agent.speakWithPauses(eq("A. B."), anyString(), anyString(), anyString(), eq(1), eq("a1.wav"), eq(List.of(1)), eq(1.6)))
+                .thenReturn(new AgentGateway.Speech("a1.wav", List.of()));
+        when(agent.generateTts(eq("C. D."), anyString(), anyString(), anyString(), eq(2), eq("a2.wav"))).thenReturn(new AgentGateway.Media("a2.wav"));
+        assertEquals(StepStatus.DONE, pipeline.runStep(id(project, StepType.VOICE)).getStatus());
+        verify(agent, times(1)).planCues(any(), any(), any(), any(), any(), anyBoolean());
+
+        // Kurgu: anın zamanı, türü, duraklaması ve kütüphane yolu gider
+        when(agent.generateImagePrompts("Test", List.of("A. B.", "C. D."), "LONG", ScriptPartService.IMAGES_PER_PART, profile(), false))
+                .thenReturn(new AgentGateway.Prompts(prompts("one", "two"), null));
+        assertEquals(StepStatus.DONE, pipeline.runStep(id(project, StepType.VISUAL_PROMPTS)).getStatus());
+        when(agent.generateImage(anyString(), anyString(), anyInt(), isNull(), eq("LONG"), anyInt(), any()))
+                .thenReturn(new AgentGateway.Media("pic"));
+        assertEquals(StepStatus.DONE, pipeline.runStep(id(project, StepType.IMAGES)).getStatus());
+        music.select(project.getId(), MusicService.NONE);
+        when(agent.render(any())).thenReturn(new AgentGateway.Rendered("v.mp4", 30.0, 10, 10, "libx264", null, false,
+                0, null, null, null, 0, 1));
+        var render = pipeline.runStep(id(project, StepType.RENDER));
+        assertEquals(StepStatus.DONE, render.getStatus(), render.getLog());
+        assertTrue(render.getLog().contains("Gerilim anı: 1"), render.getLog());
+        verify(agent).render(argThat(job -> job.parts().get(0).cues().equals(List.of(new AgentGateway.RenderCue(2.5, "impact", 1.6)))
+                && job.parts().get(1).cues().isEmpty() && job.cueSfxDir().endsWith("/assets/library/sfx")));
+
+        // Metin düzenlenince o bölümün anı düşer (cümleler değişti): düz seslendirilir, yeniden planlanmaz
+        var first = parts.getParts(project.getId()).getFirst();
+        parts.updatePart(first.getId(), "A changed. B.");
+        when(agent.generateTts(eq("A changed. B."), anyString(), anyString(), anyString(), eq(1), isNull())).thenReturn(new AgentGateway.Media("a1b.wav"));
+        assertEquals(StepStatus.DONE, pipeline.runStep(id(project, StepType.VOICE)).getStatus());
+        verify(agent, times(1)).planCues(any(), any(), any(), any(), any(), anyBoolean());
+        assertEquals("a1b.wav", parts.getParts(project.getId()).getFirst().getAudioFile());
+    }
+
+    @Test void voiceStillRunsWhenCuePlanningFails() {
+        var project = project();
+        splitOne(project, "A. B. C.");
+        when(agent.planCues(any(), any(), any(), any(), any(), anyBoolean())).thenThrow(new AgentException());
+        when(agent.generateTts(eq("A. B. C."), anyString(), anyString(), anyString(), eq(1), isNull())).thenReturn(new AgentGateway.Media("a.wav"));
+        var voice = pipeline.runStep(id(project, StepType.VOICE));
+        assertEquals(StepStatus.DONE, voice.getStatus(), voice.getLog());
+        assertTrue(voice.getLog().contains("Gerilim anı: planlanamadı"), voice.getLog());
+        verify(agent, never()).speakWithPauses(any(), any(), any(), any(), anyInt(), any(), any(), anyDouble());
+    }
+
+    @Autowired ChannelService channelService;
+
+    @Test void voiceUsesTheChannelsEngineAndDefaultsToQwen() {
+        var channel = channelRepository.findBySlug("curiosity-of-things").orElseThrow();
+        var before = channel.getVoiceEngine();
+        try {
+            channel.setVoiceEngine(null);
+            channelRepository.save(channel);
+            var project = project();
+            splitOne(project, "A. B. C.");
+            when(agent.planCues(any(), any(), any(), any(), any(), anyBoolean()))
+                    .thenReturn(new AgentGateway.CuePlan(List.of(List.of()), 1.6, null));
+            when(agent.generateTts(eq("A. B. C."), anyString(), anyString(), anyString(), eq(1), any()))
+                    .thenReturn(new AgentGateway.Media("a.wav"));
+            var voice = pipeline.runStep(id(project, StepType.VOICE));
+            assertEquals(StepStatus.DONE, voice.getStatus(), voice.getLog());
+            assertTrue(voice.getLog().contains("Ses motoru: Qwen3-TTS"), voice.getLog());
+            verify(agent).generateTts(eq("A. B. C."), anyString(), eq("QWEN"), anyString(), eq(1), isNull());
+
+            // Kanal XTTS'e geçti: sonraki seslendirme XTTS ile istenir
+            assertEquals(com.curiosity.agent_backend.domain.VoiceEngine.XTTS,
+                    channelService.update(channel.getId(), null, null, "xtts", null, null).getVoiceEngine());
+            assertThrows(PipelineInputException.class,
+                    () -> channelService.update(channel.getId(), null, null, "piper", null, null));
+            var again = pipeline.runStep(id(project, StepType.VOICE));
+            assertTrue(again.getLog().contains("Ses motoru: XTTS v2"), again.getLog());
+            verify(agent).generateTts(eq("A. B. C."), anyString(), eq("XTTS"), anyString(), eq(1), eq("a.wav"));
+        } finally {
+            var restored = channelRepository.findBySlug("curiosity-of-things").orElseThrow();
+            restored.setVoiceEngine(before);
+            channelRepository.save(restored);
+        }
     }
 }

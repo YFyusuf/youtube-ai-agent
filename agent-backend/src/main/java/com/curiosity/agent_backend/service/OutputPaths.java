@@ -144,4 +144,26 @@ public class OutputPaths {
     String musicDir() {
         return base + "/assets/music";
     }
+
+    /** Tek seferlik üretilmiş fon müziği kütüphanesi; kullanıcı proje başına buradan seçer. */
+    public String musicLibraryDir() {
+        return base + "/assets/library/music";
+    }
+
+    /** Tek seferlik üretilmiş gerilim sesleri ({tür}-NN.mp3); türler dosya adının ön ekinden. */
+    public String cueLibraryDir() {
+        return base + "/assets/library/sfx";
+    }
+
+    /** Hızlı kesim ses efektleri (whoosh*, hit*); boşsa agent ffmpeg ile üretip buraya yazar. */
+    /** Dizi karakterinin kart dosyaları (görsel adayları, onaylı görsel, ileride ses). Etiket sabit olduğu için yol da sabit. */
+    public String characterDir(Long seriesId, String tag) {
+        if (seriesId == null || tag == null || !tag.matches("[A-Z0-9]+(_[A-Z0-9]+)*"))
+            throw new PipelineInputException("Geçersiz karakter etiketi.");
+        return base + "/assets/characters/series-" + seriesId + "/" + tag;
+    }
+
+    String sfxDir() {
+        return base + "/assets/sfx";
+    }
 }

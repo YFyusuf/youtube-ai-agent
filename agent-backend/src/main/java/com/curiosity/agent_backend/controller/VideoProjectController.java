@@ -34,11 +34,14 @@ public class VideoProjectController {
     private final MediaService media;
     private final OutputPaths paths;
     private final MetadataService metadata;
+    private final com.curiosity.agent_backend.service.SeriesService seriesService;
 
     public VideoProjectController(VideoProjectService projectService,
                                   PipelineService pipelineService, PipelineState state,
                                   ScriptPartService parts, MediaService media, OutputPaths paths,
-                                  MetadataService metadata) {
+                                  MetadataService metadata,
+                                  com.curiosity.agent_backend.service.SeriesService seriesService) {
+        this.seriesService = seriesService;
         this.projectService = projectService;
         this.pipelineService = pipelineService;
         this.state = state;
@@ -51,8 +54,10 @@ public class VideoProjectController {
     @PostMapping
     public ResponseEntity<ProjectResponse> createProject(
             @Valid @RequestBody CreateProjectRequest request) {
-        VideoProject project = projectService.createProject(
-                request.topic(), request.folderName(), request.channelId(), request.format());
+        VideoProject project = request.seriesId() == null
+                ? projectService.createProject(request.topic(), request.folderName(), request.channelId(), request.format())
+                : seriesService.createEpisode(request.seriesId(), request.topic(), request.folderName(),
+                        request.channelId(), request.format());
         return ResponseEntity.ok(ProjectResponse.from(project));
     }
 

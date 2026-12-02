@@ -1,6 +1,7 @@
 import json
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -24,19 +25,28 @@ class SplitTest(unittest.TestCase):
 
     def test_plan_rules(self):
         good = [{"source": "stock", "prompt": "", "query": "old lighthouse at night"},
-                {"source": "ai", "prompt": "a shadow behind frosted glass in a dark hallway", "query": ""}]
-        self.assertEqual([], beats.validate(good, 2))
+                {"source": "ai", "prompt": "a shadow behind frosted glass in a dark hallway", "query": ""},
+                {"source": "ai", "prompt": "a hand pressed against a fogged window at night", "query": ""}]
+        self.assertEqual([], beats.validate(good, 3))
         bad = [{"source": "video", "prompt": "", "query": ""}, {"source": "stock", "prompt": "", "query": ""}]
         errors = " ".join(beats.validate(bad, 3))
         for expected in ("Tam 3", "Vuruş 1: source", "Vuruş 2: 'stock'"):
             self.assertIn(expected, errors)
+
+    def test_stock_photos_are_capped_at_a_third(self):
+        stock = {"source": "stock", "prompt": "", "query": "city skyline night"}
+        ai = {"source": "ai", "prompt": "a shadow behind frosted glass in a dark hallway", "query": ""}
+        self.assertEqual([], beats.validate([stock, stock, ai, ai, ai, ai], 6))       # 2/6 olur
+        errors = " ".join(beats.validate([stock, stock, stock, ai, ai, ai], 6))       # 3/6 fazla
+        self.assertIn("Çok fazla stok fotoğraf (3); en fazla 2", errors)
+        self.assertIn("En fazla 2 vuruş", beats.build_prompt("x", ["a"] * 6, SimpleNamespace(name="C", description="d", visualRules="")))
 
 
 class EndpointTest(unittest.TestCase):
     def test_media_plan_is_retried_until_valid_and_grouped_per_part(self):
         count = len(beats.split_beats(STORY))
         bad = json.dumps({"beats": [{"source": "ai", "prompt": "short"}]})
-        good = json.dumps({"beats": [{"source": "stock" if i % 2 else "ai", "query": "dark empty hallway",
+        good = json.dumps({"beats": [{"source": "stock" if i == 1 else "ai", "query": "dark empty hallway",
                                       "prompt": "a lonely lighthouse in a storm at night"} for i in range(count)]})
         answers, prompts = iter([bad, good]), []
 

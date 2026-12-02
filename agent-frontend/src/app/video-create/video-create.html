@@ -1,11 +1,44 @@
 <div class="page-header">
   <div>
     <h1>Yeni video</h1>
-    <p class="subtitle">Bir konu gir, üretim hattı 12 adımıyla hazırlansın</p>
+    <p class="subtitle">Ne üreteceğini seç, konuyu gir; üretim hattı 10 adımıyla hazırlansın</p>
   </div>
 </div>
 
 <div class="form-card">
+  <label class="field-label">Ne üretiyoruz?</label>
+  @if (cards().length) {
+    <div class="mode-grid" role="radiogroup" aria-label="Kanal ve format">
+      @for (card of cards(); track card.key) {
+        <button type="button" class="mode-card" role="radio" [attr.aria-checked]="selected() === card.key"
+                [class.selected]="selected() === card.key" (click)="select(card)" [disabled]="submitting()">
+          <i [class]="'ti ' + card.icon"></i>
+          <span class="mode-title">{{ card.title }}</span>
+          <span class="mode-detail">{{ card.detail }}</span>
+        </button>
+      }
+    </div>
+  } @else {
+    <p class="mode-empty">Kanallar yüklenemedi; video varsayılan kanalda uzun video olarak açılır.</p>
+  }
+
+  @if (isSeriesChannel()) {
+    <label class="field-label">Hangi dizi?</label>
+    @if (channelSeries().length) {
+      <select class="topic-input series-select" [ngModel]="seriesId()" (ngModelChange)="seriesId.set($event)"
+              [disabled]="submitting()">
+        @for (s of channelSeries(); track s.id) {
+          <option [ngValue]="s.id">{{ s.name }} · {{ s.episodeCount }} bölüm</option>
+        }
+        <option [ngValue]="null">Diziye bağlı değil</option>
+      </select>
+      @if (nextEpisode(); as n) { <p class="mode-empty">Bu video {{ n }}. bölüm olarak açılır.</p> }
+    } @else {
+      <p class="mode-empty">Bu kanalda dizi yok. <a routerLink="/series">Diziler</a> sayfasından ekle;
+        eklemeden açılan video diziye bağlanmaz.</p>
+    }
+  }
+
   <label class="field-label">Video konusu</label>
   <input
     type="text"
@@ -15,24 +48,6 @@
     (keyup.enter)="create()"
     [disabled]="submitting()"
   />
-
-  <div class="field-row">
-    <div class="field">
-      <label class="field-label">Kanal</label>
-      <select class="topic-input" [(ngModel)]="channelId" [disabled]="submitting() || channels().length === 0">
-        @for (c of channels(); track c.id) {
-          <option [ngValue]="c.id">{{ c.name }}</option>
-        }
-      </select>
-    </div>
-    <div class="field">
-      <label class="field-label">Format</label>
-      <select class="topic-input" [(ngModel)]="format" [disabled]="submitting()">
-        <option value="LONG">Uzun video (16:9)</option>
-        <option value="SHORT">Short / Reels (9:16)</option>
-      </select>
-    </div>
-  </div>
 
   <label class="field-label">Çıktı klasörü adı (boş bırakılırsa konudan türetilir)</label>
   <input

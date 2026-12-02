@@ -6,6 +6,7 @@ import { ProjectService, ProjectDetailResponse, PipelineMode, StepResponse } fro
 import { RenderPreview } from './cards/render-preview/render-preview';
 import { MetadataEditor } from './cards/metadata-editor/metadata-editor';
 import { ThumbnailPicker } from './cards/thumbnail-picker/thumbnail-picker';
+import { MusicPicker } from './cards/music-picker/music-picker';
 import { PublishPanel } from './cards/publish-panel/publish-panel';
 import { PartList } from './cards/part-list/part-list';
 import { ShortDerive } from './cards/short-derive/short-derive';
@@ -19,7 +20,7 @@ const POLL_MS = 2000;
  */
 @Component({
   selector: 'app-project-detail',
-  imports: [RouterLink, FormsModule, RenderPreview, MetadataEditor, ThumbnailPicker, PublishPanel, PartList, ShortDerive],
+  imports: [RouterLink, FormsModule, RenderPreview, MetadataEditor, ThumbnailPicker, MusicPicker, PublishPanel, PartList, ShortDerive],
   templateUrl: './project-detail.html',
   styleUrl: './project-detail.scss'
 })
@@ -126,6 +127,8 @@ export class ProjectDetail implements OnInit, OnDestroy {
         };
       default:
         if (!next) return { tone: 'done', text: 'Tüm adımlar tamamlandı.' };
+        if (p.steps.some(s => s.type === 'RENDER' && s.status === 'WAITING'))
+          return { tone: 'wait', text: 'Kurgu fon müziği seçimini bekliyor. Kurgu kartındaki Müzik bölümünden dinleyip seç ya da müziksiz devam et.' };
         if (p.steps.some(s => s.status === 'WAITING'))
           return { tone: 'wait', text: "Yayın paketi hazır. Videoyu YouTube'a yükle, linkini Yayın kartına gir." };
         if (p.steps.some(s => s.status === 'FAILED'))

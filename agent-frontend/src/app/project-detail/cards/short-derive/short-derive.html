@@ -21,6 +21,20 @@
     <p class="card-message" [class.error-text]="m.error">{{ m.text }}</p>
   }
 
+  @if (ideas().length && channels().length > 1) {
+    <label class="target">
+      <span class="part-label">Short hangi kanalda açılsın?</span>
+      <select class="part-editor" [ngModel]="targetChannelId()" (ngModelChange)="targetChannelId.set($event)"
+              [disabled]="creatingIndex() !== null">
+        <option [ngValue]="null">Bu videonun kanalı</option>
+        @for (c of channels(); track c.id) {
+          <option [ngValue]="c.id">{{ c.name }}</option>
+        }
+      </select>
+      <span class="field-hint">Senaryo bu videodan yazılır; ton, ses ve görsel stil seçilen kanalınki olur.</span>
+    </label>
+  }
+
   @if (ideas().length) {
     <div class="ideas">
       @for (idea of ideas(); track $index) {
@@ -43,7 +57,7 @@
       @for (s of shorts(); track s.id) {
         <a class="derived-row" [routerLink]="['/projects', s.id]">
           <span class="derived-title">{{ s.title ?? s.topic }}</span>
-          <span class="derived-state">{{ shortStatus(s) }}</span>
+          <span class="derived-state">{{ s.channelName }} · {{ shortStatus(s) }}</span>
         </a>
       }
     </div>

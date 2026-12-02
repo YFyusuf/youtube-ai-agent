@@ -4,6 +4,8 @@ import com.curiosity.agent_backend.domain.StepType;
 import com.curiosity.agent_backend.domain.VideoProject;
 import com.curiosity.agent_backend.agent.AgentGateway;
 import com.curiosity.agent_backend.agent.AgentException;
+import com.curiosity.agent_backend.repository.SeriesCharacterRepository;
+import com.curiosity.agent_backend.repository.SeriesRepository;
 import com.curiosity.agent_backend.repository.VideoProjectRepository;
 import org.springframework.stereotype.Component;
 
@@ -19,11 +21,26 @@ class ScriptGenerateHandler implements PipelineStepHandler {
     private final AgentGateway agent;
     private final PipelineState state;
     private final VideoProjectRepository projects;
+    private final SeriesRepository series;
+    private final SeriesCharacterRepository characters;
 
-    ScriptGenerateHandler(AgentGateway agent, PipelineState state, VideoProjectRepository projects) {
+    ScriptGenerateHandler(AgentGateway agent, PipelineState state, VideoProjectRepository projects,
+                          SeriesRepository series, SeriesCharacterRepository characters) {
         this.agent = agent;
         this.state = state;
         this.projects = projects;
+        this.series = series;
+        this.characters = characters;
+    }
+
+    // Dizi bölümüyse dizinin dünyası ve karakterleri (yoksa null: normal senaryo)
+    private AgentGateway.SeriesInfo seriesOf(VideoProject project) {
+        if (project.getSeriesId() == null) return null;
+        var owner = series.findById(project.getSeriesId()).orElse(null);
+        if (owner == null) return null;
+        var cast = characters.findBySeriesIdOrderByOrderIndexAscIdAsc(owner.getId()).stream()
+                .map(c -> new AgentGateway.SeriesCharacterInfo(c.getTag(), c.getName(), c.getPersonality())).toList();
+        return new AgentGateway.SeriesInfo(owner.getName(), owner.getPremise(), project.getEpisodeNumber(), cast);
     }
 
     @Override
@@ -43,11 +60,18 @@ class ScriptGenerateHandler implements PipelineStepHandler {
         }
         var log = new StringBuilder();
         var profile = AgentGateway.ChannelProfile.from(project.getChannel());
+        var episode = seriesOf(project);
+        if (episode != null)
+            log.append("Dizi: ").append(episode.name()).append(", ").append(project.getEpisodeNumber())
+                    .append(". bölüm, ").append(episode.characters().size()).append(" karakter.\n");
         AgentGateway.ScriptRevision revision = null;
         // Tur 1: yaz + incele. Editör reddederse tur 2: notlarıyla bir kez yeniden yaz + incele.
         for (int round = 1; round <= REVIEW_ROUNDS; round++) {
-            var response = agent.generateScript(project.getTopic(), project.getFormat().name(), source, revision,
-                    profile, options.allowPaidApi());
+            var response = episode == null
+                    ? agent.generateScript(project.getTopic(), project.getFormat().name(), source, revision,
+                            profile, options.allowPaidApi())
+                    : agent.generateEpisodeScript(project.getTopic(), project.getFormat().name(), source, revision,
+                            profile, episode, options.allowPaidApi());
             if (response.script() == null || response.script().isBlank()) throw new AgentException();
             state.storeGeneratedScript(project.getId(), response.script());
             if (round > 1) log.append("\n\n--- Editör notlarıyla yeniden yazıldı (tur ").append(round).append(") ---\n");
@@ -57,8 +81,11 @@ class ScriptGenerateHandler implements PipelineStepHandler {
                 return Result.failed(log + "Senaryo doğrulanamadı.\n" + String.join("\n", response.errors())
                         + LlmUsageText.line(response.llm()));
 
-            var review = agent.reviewScript(project.getTopic(), response.script(), project.getFormat().name(),
-                    profile, options.allowPaidApi());
+            var review = episode == null
+                    ? agent.reviewScript(project.getTopic(), response.script(), project.getFormat().name(),
+                            profile, options.allowPaidApi())
+                    : agent.reviewEpisodeScript(project.getTopic(), response.script(), project.getFormat().name(),
+                            profile, episode, options.allowPaidApi());
             log.append("Senaryo doğrulandı (").append(response.attempts()).append(" deneme, ")
                     .append(response.script().length()).append(" karakter).").append(LlmUsageText.line(response.llm()))
                     .append("\n\n").append(reviewText(review));

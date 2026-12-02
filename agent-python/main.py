@@ -1,4 +1,5 @@
 import os
+import tempfile
 import re
 import json
 from media_files import cached_media, new_media_file
@@ -11,8 +12,11 @@ import metadata
 import thumbnail
 import package_check
 import beats
+import cues
 import stock_images
-from fal import FalError, flux_image
+import voice_engines
+import dialogue
+from fal import FalError, flux_image, seedream_edit, seedream_image
 from channel_profile import DEFAULTS as PROFILE_DEFAULTS, ChannelProfile, resolve as resolve_profile
 from pathlib import Path
 
@@ -51,11 +55,61 @@ class ScriptRequest(BaseModel):
     previousScript: str | None = None
     reviewNotes: list[str] = []
     channel: ChannelProfile | None = None   # kanal profili (boş alanlar Curiosity varsayılanı)
+    series: "SeriesInfo | None" = None      # dizi bölümüyse dizi, bölüm ve karakterler
     # Kullanıcı onay vermedikçe ücretli API çağrılmaz
     allowPaidApi: bool = False
 
 
+class SeriesCharacterInfo(BaseModel):
+    tag: str                   # senaryodaki etiket ([MIRA_VALE]: "...")
+    name: str
+    personality: str | None = None
+
+
+class SeriesInfo(BaseModel):
+    name: str
+    premise: str | None = None
+    episode: int | None = None
+    characters: list[SeriesCharacterInfo] = []
+
+    def tags(self) -> list[str]:
+        return [c.tag for c in self.characters]
+
+
+ScriptRequest.model_rebuild()
+
 SOURCE_MAX_CHARS = 16000           # uzun senaryo ~2300 kelime ≈ 14 bin karakter
+
+# Dizi bölümü: anlatıcı anlatır, karakterler kısa repliklerle konuşur (biçim ve denetim: dialogue.py)
+SERIES_RULES = """
+DİZİ BÖLÜMÜ: Bu senaryo '{series}' adlı kurgu dizisinin {episode}. bölümü.
+Dizinin dünyası: {premise}
+KARAKTERLER (etiket, ad, kişilik):
+{characters}
+
+Bu bir kurgu hikâye: anlatıcı hikâyeyi anlatır, karakterler zaman zaman kısa repliklerle konuşur.
+REPLİK BİÇİMİ (ZORUNLU, kod denetler):
+- Konuşma her zaman etiket + iki nokta + çift tırnak: [ETİKET]: "konuşma"
+  Örnek: The door was already open. [{example}]: "You shouldn't have come back here." Nobody answered.
+- SADECE yukarıdaki etiketleri kullan; yeni karakter konuşturma (gerekirse anlatıcı aktarır).
+- Konuşmanın içinde çift tırnak kullanma (gerekirse tek tırnak).
+- Replikler kısa olsun (1-2 cümle). Anlatım ağırlıklı: konuşmalar metnin en fazla üçte biri.
+- Uzun bölümde en az 4, Short'ta en az 1 replik olsun.
+- Karakterler kişiliklerine uygun konuşsun; anlatıcı karakterlerin adını kullanabilir."""
+
+NO_BRACKETS_RULE = "- Sahne yönergesi, kamera notu, köşeli parantez YOK. Sadece seslendirilecek anlatı metni."
+SERIES_BRACKETS_RULE = ("- Sahne yönergesi ve kamera notu YOK. Köşeli parantez SADECE replik etiketinde "
+                        "([ETİKET]: \"...\"); başka hiçbir yerde kullanma.")
+
+
+def series_rules(series: SeriesInfo) -> str:
+    characters = "\n".join(f"- [{c.tag}] {c.name}: {c.personality or 'kişilik belirtilmedi'}"
+                           for c in series.characters) or "- (henüz karakter yok; sadece anlatıcı)"
+    return (SERIES_RULES.replace("{series}", series.name)
+            .replace("{episode}", str(series.episode or 1))
+            .replace("{premise}", series.premise or "belirtilmedi")
+            .replace("{characters}", characters)
+            .replace("{example}", series.characters[0].tag if series.characters else "TAG"))
 
 DERIVED_RULES = """
 KAYNAK: Bu Short, kanalın aşağıdaki uzun videosundan türetiliyor.
@@ -82,12 +136,16 @@ def script_prompt(request: ScriptRequest) -> str:
         derived = (DERIVED_RULES.replace("{angle}", request.angle or "kaynağın en çarpıcı anı")
                    .replace("{hook}", request.hook or "")
                    .replace("{source}", request.sourceScript[:SOURCE_MAX_CHARS]))
+    series = ""
+    if request.series:
+        rules = rules.replace(NO_BRACKETS_RULE, SERIES_BRACKETS_RULE)
+        series = series_rules(request.series)
     revision = ""
     if request.previousScript and request.reviewNotes:
         notes = "\n".join(f"- {n}" for n in request.reviewNotes)
         revision = (REVISION_RULES.replace("{notes}", notes)
                     .replace("{previous}", request.previousScript[:SOURCE_MAX_CHARS]))
-    return f"{rules}{derived}{revision}\n\nKONU: {request.topic}\n\nŞimdi bu konu için tam senaryoyu yaz:"
+    return f"{rules}{series}{derived}{revision}\n\nKONU: {request.topic}\n\nŞimdi bu konu için tam senaryoyu yaz:"
 
 
 REVISION_RULES = """
@@ -128,7 +186,7 @@ TEMEL KURALLAR:
 - Senaryoyu İNGİLİZCE yaz.
 {format_rules}
 - Yılları rakamla değil yazıyla yaz (örn. '1947' DEĞİL 'nineteen forty-seven').
-- Sahne yönergesi, kamera notu, köşeli parantez YOK. Sadece seslendirilecek anlatı metni.
+""" + NO_BRACKETS_RULE + """
 - Hiçbir cümle 250 karakteri geçmesin. Uzun cümleleri doğal yerlerden böl.
 
 RİTİM VE CÜMLE YAPISI — EN ÖNEMLİ KURAL:
@@ -214,7 +272,7 @@ def split_sentences(script: str) -> list[str]:
 
 
 def validate_script(script: str, check_min_length: bool = True, is_short: bool = False,
-                    question_ending: bool = True) -> list[str]:
+                    question_ending: bool = True, series_tags: list[str] | None = None) -> list[str]:
     """Deterministik kural kontrolleri. Boş liste dönerse senaryo geçerli.
     Hata mesajları LLM'e geri beslenir, o yüzden spesifik yazılır.
     check_min_length=False: elle girilen senaryolar kelime sayısına
@@ -294,6 +352,10 @@ def validate_script(script: str, check_min_length: bool = True, is_short: bool =
                 "Doğrudan en çarpıcı detayla başla."
             )
 
+    # 7) Dizi bölümü: replik biçimi, etiketler, anlatım ağırlığı (dialogue.py)
+    if series_tags is not None:
+        errors.extend(dialogue.validate(script, series_tags, "SHORT" if is_short else "LONG"))
+
     return errors
 
 
@@ -346,7 +408,8 @@ def generate_script(request: ScriptRequest):
 
         script = ask(prompt, usage, request.allowPaidApi)
         errors = validate_script(script, is_short=is_short,
-                                 question_ending=resolve_profile(request.channel).questionEnding)
+                                 question_ending=resolve_profile(request.channel).questionEnding,
+                                 series_tags=request.series.tags() if request.series else None)
 
         if not errors:
             return {
@@ -477,8 +540,15 @@ class ReviewRequest(BaseModel):
     script: str
     format: str = "LONG"       # LONG | SHORT
     channel: ChannelProfile | None = None   # kanal profili (boş alanlar Curiosity varsayılanı)
+    series: SeriesInfo | None = None        # dizi bölümüyse: replikler ve karakterler de denetlenir
     # Kullanıcı onay vermedikçe ücretli API çağrılmaz
     allowPaidApi: bool = False
+
+
+SERIES_REVIEW_NOTE = """6. Bu bir kurgu dizinin bölümü. Anlatıcı metni ve [ETİKET]: "..." biçimli karakter replikleri
+   var; bu biçim DOĞRU ve zorunlu, kusur sayma. Karakterler tutarlı ve kişiliklerine uygun mu konuşuyor:
+{characters}
+   Replikler doğal mı, yoksa hikâyeyi açıklamak için zorla mı konuşuyorlar?"""
 
 
 REVIEW_PROMPT = """Sen '{name}' adlı YouTube kanalının acımasız ama adil baş editörüsün.
@@ -516,10 +586,15 @@ def review_script(request: ReviewRequest):
     is_short = request.format == "SHORT"
     profile = resolve_profile(request.channel)
     hard_errors = validate_script(request.script, check_min_length=False, is_short=is_short,
-                                  question_ending=profile.questionEnding)
+                                  question_ending=profile.questionEnding,
+                                  series_tags=request.series.tags() if request.series else None)
 
     # 2) Editör incelemesi (kanal kimliği profilden)
-    prompt = (REVIEW_PROMPT.replace("{format_note}", SHORT_REVIEW_NOTE if is_short else "")
+    notes = SHORT_REVIEW_NOTE if is_short else ""
+    if request.series:
+        characters = "\n".join(f"   - [{c.tag}] {c.name}: {c.personality or '-'}" for c in request.series.characters)
+        notes += "\n" + SERIES_REVIEW_NOTE.replace("{characters}", characters or "   - (karakter yok)")
+    prompt = (REVIEW_PROMPT.replace("{format_note}", notes)
               .replace("{name}", profile.name).replace("{description}", profile.description)
               .replace("{review}", profile.review)
               .replace("{closing_check}", "Kapanış sorusu gerçekten güçlü mü, yoksa zorlama/basmakalıp mı?"
@@ -578,8 +653,8 @@ class SplitRequest(BaseModel):
 
 
 def auto_split(script: str, target: int = PART_TARGET_WORDS) -> list[str]:
-    # Cümle cümle biriktir, ~target kelimede bir part kapat
-    sentences = split_sentences(script)
+    # Cümle cümle biriktir, ~target kelimede bir part kapat. Karakter repliği bölünmez (dialogue.units)
+    sentences = dialogue.units(script, split_sentences) if dialogue.has_dialogue(script) else split_sentences(script)
     parts: list[str] = []
     current: list[str] = []
     word_count = 0
@@ -650,8 +725,38 @@ class ImagePromptRequest(BaseModel):
     format: str = "LONG"       # LONG | SHORT
     perPart: int = 1           # bölüm başına görsel sayısı (Spring 5 gönderir)
     channel: ChannelProfile | None = None   # kanal profili (boş alanlar Curiosity varsayılanı)
+    # Dizi bölümü: karakter geçen görsel komutta [ETİKET] ile yazılır; görünüş onaylı karttan gelir
+    characters: list[SeriesCharacterInfo] = []
     # Kullanıcı onay vermedikçe ücretli API çağrılmaz
     allowPaidApi: bool = False
+
+
+MAX_CHARACTERS_PER_IMAGE = 2
+PROMPT_TAG = re.compile(r"\[([^\]\n]{1,40})\]")
+
+CHARACTER_IMAGE_RULES = """
+KARAKTERLER: Bu bir kurgu dizinin bölümü. Bir görselde dizi karakteri görünüyorsa komutta adını değil
+etiketini köşeli parantezle yaz, örneğin: "[{example}] stands at the top of a spiral staircase, holding a lantern".
+- Karakterin yüzünü, saçını, yaşını, kıyafetini TARİF ETME: görünüşü onaylı karakter görselinden alınır.
+  Sadece ne yaptığını, nerede durduğunu, duruşunu ve ifadesini yaz.
+- Bir görselde en fazla {max} karakter. Her görselde karakter olmak zorunda değil; mekân, nesne ve
+  atmosfer görselleri de olsun. Konuşan ya da anlatılan karaktere o anın görselinde yer ver.
+- Sadece şu etiketler: {tags}. Köşeli parantezi başka hiçbir şey için kullanma."""
+
+
+def check_character_tags(prompts: list[list[str]], tags: list[str]) -> str | None:
+    """Görsel komutlarındaki [ETİKET]ler dizide var mı, görsel başına sınır aşılmış mı."""
+    known = set(tags)
+    for p, group in enumerate(prompts, start=1):
+        for i, prompt in enumerate(group, start=1):
+            found = PROMPT_TAG.findall(str(prompt))
+            unknown = [t for t in found if t not in known]
+            if unknown:
+                return (f"Part {p} görsel {i}: '[{unknown[0]}]' dizide yok; sadece "
+                        + ", ".join(f"[{t}]" for t in tags) + " kullan.")
+            if len(set(found)) > MAX_CHARACTERS_PER_IMAGE:
+                return f"Part {p} görsel {i}: en fazla {MAX_CHARACTERS_PER_IMAGE} karakter olabilir."
+    return None
 
 
 def check_prompt_lists(prompts, part_count: int, per_part: int) -> str | None:
@@ -676,6 +781,12 @@ def generate_image_prompts(request: ImagePromptRequest):
 
     n = max(1, request.perPart)
     profile = resolve_profile(request.channel)
+    tags = [c.tag for c in request.characters]
+    characters = ""
+    if tags:
+        characters = (CHARACTER_IMAGE_RULES.replace("{example}", tags[0])
+                      .replace("{max}", str(MAX_CHARACTERS_PER_IMAGE))
+                      .replace("{tags}", ", ".join(f"[{c.tag}] {c.name}" for c in request.characters)))
     prompt = f"""Sen '{profile.name}' kanalının görsel yönetmenisin. Kanal: {profile.description}.
 Aşağıda '{request.topic}' konulu videonun seslendirme part'ları (bölümleri) var.
 Her part seslendirilirken ekranda sırayla {n} görsel gösterilecek. Her part için bu {n}
@@ -689,7 +800,7 @@ KURALLAR:
 {profile.visualRules}
 - Metin, logo, watermark isteme.
 - Part sayısı kadar liste döndür; her listede tam {n} prompt olsun, sıra part sırasıyla aynı olsun.{vertical}
-
+{characters}
 SADECE şu formatta bir JSON dizisi döndür, başka hiçbir şey yazma:
 [["part 1 görsel 1", ..., "part 1 görsel {n}"], ["part 2 görsel 1", ...], ...]
 
@@ -697,13 +808,17 @@ SADECE şu formatta bir JSON dizisi döndür, başka hiçbir şey yazma:
 
     last_error = "bilinmiyor"
     usage = LlmUsage()
-    for _ in range(3):
-        raw = ask(prompt, usage, request.allowPaidApi)
+    for attempt in range(3):
+        # Önceki cevabın hatası geri beslenir (ör. dizide olmayan karakter etiketi)
+        retry = f"\n\nÖNCEKİ CEVABIN ŞU KURALI BOZDU, DÜZELT: {last_error}" if attempt else ""
+        raw = ask(prompt + retry, usage, request.allowPaidApi)
         try:
             # Gemini bazen ```json ... ``` bloğuna sarar, temizle
             cleaned = re.sub(r"^```(json)?|```$", "", raw.strip(), flags=re.MULTILINE).strip()
             prompts = json.loads(cleaned)
             last_error = check_prompt_lists(prompts, len(request.parts), n)
+            if last_error is None and tags:
+                last_error = check_character_tags(prompts, tags)
             if last_error is None:
                 return {"prompts": [[str(p).strip() for p in group] for group in prompts], "llm": usage.summary()}
         except (json.JSONDecodeError, TypeError) as e:
@@ -717,25 +832,11 @@ SADECE şu formatta bir JSON dizisi döndür, başka hiçbir şey yazma:
 
 
 # =====================================================================
-# TTS_GENERATE — XTTS v2 ile part başına seslendirme
-# Model ilk istekte bir kez yüklenir (yükleme dakikalar sürebilir).
+# TTS_GENERATE — part başına seslendirme; motor Qwen3-TTS (varsayılan) ya da XTTS v2
+# (bkz. voice_engines.py). Model ilk istekte bir kez yüklenir (yükleme dakikalar sürebilir).
 # =====================================================================
 
 SPEAKER_WAV = os.getenv("SPEAKER_WAV", "referans.wav")
-
-_tts_model = None
-
-
-def get_tts_model():
-    global _tts_model
-    if _tts_model is None:
-        # Ağır importlar bilerek burada: TTS kurulu olmasa da agent ayağa kalkabilsin
-        import torch
-        from TTS.api import TTS as CoquiTTS
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        print(f"XTTS v2 yükleniyor, cihaz: {device}")
-        _tts_model = CoquiTTS("tts_models/multilingual/multi-dataset/xtts_v2").to(device)
-    return _tts_model
 
 
 class TtsRequest(BaseModel):
@@ -745,10 +846,44 @@ class TtsRequest(BaseModel):
     cachedFile: str | None = None
     # Kanalın referans sesi (Spring gönderir); boşsa SPEAKER_WAV kullanılır
     speakerWav: str | None = None
+    # Gerilim anları: bu cümlelerden (part içi, 1'den başlar) sonra pauseSeconds sessizlik
+    pauses: list[int] = []
+    pauseSeconds: float = 0.0
+    # Ses motoru: "QWEN" | "XTTS"; boşsa voice_engines.DEFAULT_ENGINE
+    engine: str | None = None
+    # Dizi bölümü: karakter etiketi -> onaylı karakter sesi (WAV). Doluysa [ETİKET]: "..." replikleri o sesle,
+    # anlatım speakerWav ile okunur. Boşsa her şeyi anlatıcı okur (etiketler okunmaz).
+    voices: dict[str, str] = {}
+
+
+TURN_GAP_SECONDS = 0.3     # anlatıcı ile karakter arasında söz geçişi
+
+
+def join_wavs(pieces: list[Path], target: Path, gap: float) -> None:
+    """Parçaları aralarına kısa sessizlik koyarak tek WAV'da birleştirir (aynı örnekleme hızı şart)."""
+    import numpy as np
+    import soundfile as sf
+    chunks, rate = [], None
+    for i, piece in enumerate(pieces):
+        data, r = sf.read(str(piece), dtype="float32")
+        if data.ndim > 1:
+            data = data.mean(axis=1)
+        if rate is None:
+            rate = r
+        elif r != rate:
+            raise HTTPException(status_code=422, detail=f"Sesler farklı örnekleme hızında ({rate} / {r}).")
+        if i:
+            chunks.append(np.zeros(int(rate * gap), dtype=np.float32))
+        chunks.append(data)
+    sf.write(str(target), np.concatenate(chunks), rate, subtype="PCM_16")
 
 
 @app.post("/agent/tts")
 def generate_tts(request: TtsRequest):
+    try:
+        engine_name = voice_engines.normalize(request.engine)
+    except ValueError as ex:
+        raise HTTPException(status_code=400, detail=str(ex))
     cached = cached_media(request.outputDir, request.cachedFile, "part", request.index, ("wav",))
     if cached:
         return {"file": cached}
@@ -760,11 +895,96 @@ def generate_tts(request: TtsRequest):
                    "Kanalın ses dosyasını assets/voices altına koy."
         )
 
+    voices = {tag: Path(path) for tag, path in request.voices.items()}
+    if voices:
+        # Seslendirme başlamadan: konuşan her karakterin sesi var mı, duraklama bir repliği bölüyor mu?
+        missing = sorted({tag for tag, _ in dialogue.SPEECH.findall(request.text)} - set(voices))
+        if missing:
+            raise HTTPException(status_code=422, detail=f"Karakter sesi yok: {', '.join(missing)}.")
+        absent = [tag for tag, path in voices.items() if not path.is_file()]
+        if absent:
+            raise HTTPException(status_code=422, detail=f"Karakter ses dosyası bulunamadı: {', '.join(absent)}.")
+        open_quote = cues.inside_quotes(request.text)
+        cut = [n for n in request.pauses if 1 <= n <= len(open_quote) and open_quote[n - 1]]
+        if cut:
+            raise HTTPException(status_code=422, detail=f"Duraklama bir repliğin ortasında (cümle {cut[0]}).")
+
+    def speak(text: str, voice: Path, target: Path) -> None:
+        # Ekran kartı tek: karakter ses tasarımı aynı anda çalışmasın
+        with voice_engines.GPU_LOCK:
+            voice_engines.get(engine_name).synth(text, voice, target)
+
+    def synth(text: str, target) -> None:
+        segments = dialogue.segments(text) if voices else []
+        if not any(tag for tag, _ in segments):
+            # Tek ses: anlatıcı okur; replik etiketi varsa okunmaz
+            speak(dialogue.plain(text), Path(speaker), Path(target))
+            return
+        # Çok sesli: anlatım kanal sesiyle, her replik kendi karakterinin sesiyle. Aynı sesin parçaları
+        # toplu üretilir (voice_engines.synth_many), sonra senaryodaki sırayla birleştirilir.
+        with tempfile.TemporaryDirectory() as pieces_dir:
+            pieces = [Path(pieces_dir) / f"segment-{i:03d}.wav" for i in range(len(segments))]
+            voice_engines.synth_many(engine_name, [(chunk, voices[tag] if tag else Path(speaker), piece)
+                                                   for (tag, chunk), piece in zip(segments, pieces)])
+            join_wavs(pieces, Path(target), TURN_GAP_SECONDS)
+
+    cue_times: list[float] = []
     with new_media_file(request.outputDir, "part", request.index, "wav") as (staging, file_path):
-        get_tts_model().tts_to_file(
-            text=request.text, speaker_wav=speaker, language="en", file_path=staging,
-        )
-    return {"file": file_path}
+        if request.pauses:
+            # Gerilim anlarında bölünüp sessizlikle birleştirilir; anların zamanı kurguya gider
+            with tempfile.TemporaryDirectory() as work:
+                cue_times = cues.synthesize_with_pauses(request.text, request.pauses, request.pauseSeconds,
+                                                        synth, Path(staging), Path(work))
+        else:
+            synth(request.text, staging)
+    spoken = sorted({tag for tag, _ in dialogue.SPEECH.findall(request.text)}) if voices else []
+    return {"file": file_path, "cueTimes": cue_times, "engine": voice_engines.LABELS[engine_name],
+            "characters": spoken}
+
+
+# =====================================================================
+# GERİLİM ANLARI — model seçer, kod doğrular (bkz. cues.py). Sesler tek seferlik kütüphaneden.
+# =====================================================================
+
+class CuesRequest(BaseModel):
+    topic: str
+    parts: list[str]
+    format: str = "LONG"
+    sfxDir: str | None = None          # assets/library/sfx
+    channel: ChannelProfile | None = None
+    allowPaidApi: bool = False
+
+
+@app.post("/agent/cues")
+def plan_cues(request: CuesRequest):
+    """Bölüm başına [{sentence, sound}] ve duraklama süresi. Kütüphane boşsa model çağrılmaz."""
+    short = request.format == "SHORT"
+    pause = 0.0 if short else cues.PAUSE_SECONDS
+    kinds = sorted(cues.library_sounds(Path(request.sfxDir) if request.sfxDir else None))
+    empty = {"cues": [[] for _ in request.parts], "pauseSeconds": pause, "llm": None}
+    if not kinds or not any(p.strip() for p in request.parts):
+        return empty
+    profile = resolve_profile(request.channel)
+    base_prompt, index = cues.build_prompt(request.topic, request.parts, kinds, short, profile)
+    if len(index) < 3:
+        return empty            # ilk ve son cümle hariç seçilecek yer yok
+    usage = LlmUsage()
+    errors: list[str] = []
+    for _ in range(MAX_GENERATION_ATTEMPTS):
+        prompt = base_prompt
+        if errors:
+            prompt += ("\n\nÖNCEKİ CEVABIN ŞU KURALLARI BOZDU, HEPSİNİ DÜZELT:\n"
+                       + "\n".join(f"- {e}" for e in errors))
+        try:
+            plan = cues.parse(ask(prompt, usage, request.allowPaidApi))
+        except (ValueError, TypeError) as ex:
+            errors = [f"Geçerli JSON döndürülmedi: {ex}"]
+            continue
+        errors = cues.validate(plan, request.parts, kinds, short)
+        if not errors:
+            return {"cues": cues.group_by_part(plan, index, len(request.parts)), "pauseSeconds": pause,
+                    "llm": usage.summary()}
+    raise HTTPException(status_code=422, detail="Gerilim anları kurallara uymadı: " + " ".join(errors))
 
 
 # =====================================================================
@@ -784,6 +1004,37 @@ class ImageRequest(BaseModel):
     format: str = "LONG"       # SHORT: dikey 9:16 (aynı piksel sayısı, aynı maliyet)
     slot: int = 0              # bölümdeki görsel sırası (1..5) -> part-01-03.jpg; 0: eski part-01.jpg
     channel: ChannelProfile | None = None   # kanal profili (boş alanlar Curiosity varsayılanı)
+    # Dizi bölümü: onaylı karakter kartları. Komutta [ETİKET] geçerse sahne bu kartlar referans
+    # verilerek Seedream ile üretilir (yüz/kıyafet korunur); geçmezse Flux.
+    characters: list["CharacterReference"] = []
+
+
+class CharacterReference(BaseModel):
+    tag: str
+    name: str
+    image: str                 # onaylı karakter görseli (image.jpg)
+
+
+ImageRequest.model_rebuild()
+
+SCENE_SIZE = {"LONG": {"width": 1536, "height": 864}, "SHORT": {"width": 864, "height": 1536}}   # ≥921.600 px
+
+
+def scene_prompt(prompt: str, characters: list[CharacterReference]) -> tuple[str, list[str]]:
+    """Komuttaki [ETİKET]leri referans görsellere bağlar. Döner: (Seedream komutu, referans dosyaları).
+    Referansı olmayan etiket sadece adıyla yazılır (referans listesi boş kalırsa Flux kullanılır)."""
+    by_tag = {c.tag: c for c in characters}
+    used: list[CharacterReference] = []
+    for tag in PROMPT_TAG.findall(prompt):
+        if tag in by_tag and by_tag[tag] not in used:
+            used.append(by_tag[tag])
+    text = PROMPT_TAG.sub(lambda m: by_tag[m.group(1)].name if m.group(1) in by_tag else m.group(1).title(), prompt)
+    if not used:
+        return text, []
+    who = " ".join(f"Image {i} shows {c.name}." for i, c in enumerate(used, start=1))
+    keep = ("Keep each person's face, hair, age and clothing exactly as in their reference image; "
+            "place them naturally into the new scene, do not copy the reference background or pose.")
+    return f"{who} {keep} Scene: {text}", [c.image for c in used]
 
 
 # =====================================================================
@@ -801,7 +1052,8 @@ class BeatsRequest(BaseModel):
 def plan_beats(request: BeatsRequest):
     """Metni kod vuruşlara böler; model her vuruşun görselini (yapay/gerçek) seçer, kod doğrular."""
     profile = resolve_profile(request.channel)
-    split = [beats.split_beats(text) for text in request.parts]
+    # Vuruş metni ekranda altyazıyla eşleşir: replik etiketi girmez
+    split = [beats.split_beats(dialogue.plain(text)) for text in request.parts]
     flat = [b for part in split for b in part]
     if not flat:
         raise HTTPException(status_code=422, detail="Vuruşlara bölünecek metin yok.")
@@ -869,9 +1121,19 @@ def generate_image(request: ImageRequest):
     if cached:
         return {"file": cached}
     os.makedirs(request.outputDir, exist_ok=True)
+    style = resolve_profile(request.channel).visualStyle
+    text, references = scene_prompt(request.prompt, request.characters)
+    missing = [r for r in references if not os.path.isfile(r)]
+    if missing:
+        raise HTTPException(status_code=422, detail=f"Karakter görseli bulunamadı: {missing[0]}")
     try:
-        size = "portrait_16_9" if request.format == "SHORT" else "landscape_16_9"
-        content, ext = flux_image(request.prompt + ", " + resolve_profile(request.channel).visualStyle, size)
+        if references:
+            # Karakterli sahne: onaylı kart(lar) referans, kanal stili sahneye eklenir
+            content, ext = seedream_edit(text + ", " + style, references,
+                                         SCENE_SIZE["SHORT" if request.format == "SHORT" else "LONG"])
+        else:
+            size = "portrait_16_9" if request.format == "SHORT" else "landscape_16_9"
+            content, ext = flux_image(text + ", " + style, size)
     except FalError as ex:
         # 422: sebep (anahtar, bakiye, bağlantı) Spring üzerinden adım loguna yazılır
         raise HTTPException(status_code=422, detail=str(ex))
@@ -883,6 +1145,80 @@ def generate_image(request: ImageRequest):
 
 
 # =====================================================================
+# KARAKTER KARTI — dizi karakterinin referans görseli (Seedream 4.0). Kullanıcı adaylar arasından
+# onaylar; karakterli sahneler ve hareketli klipler sonradan bu görseli referans alır.
+# =====================================================================
+
+CHARACTER_SIZE = {"width": 1152, "height": 1536}    # 3:4 dikey; Seedream en az 960x960 piksel ister
+# Kanalın stil eki (VHS, toz, glitch) bilerek eklenmez: referans temiz olmalı, yoksa bozulmalar her sahneye
+# kopyalanır. Stil, sahne görselleri üretilirken eklenir.
+CHARACTER_PROMPT = ("Character reference portrait of {name}: {appearance}. Upper body, facing the camera, "
+                    "neutral expression, plain dark grey background, soft even light, sharp focus, "
+                    "photorealistic, clean image without film grain, dust or glitch effects, "
+                    "single person, no text, no watermark.")
+
+
+class CharacterImageRequest(BaseModel):
+    name: str
+    appearance: str
+    outputFile: str                       # Spring verir (assets/characters/... altında .jpg)
+    channel: ChannelProfile | None = None
+
+
+def character_prompt(name: str, appearance: str) -> str:
+    return CHARACTER_PROMPT.format(name=name.strip(), appearance=appearance.strip().rstrip("."))
+
+
+@app.post("/agent/character-image")
+def character_image(request: CharacterImageRequest):
+    if not request.appearance.strip():
+        raise HTTPException(status_code=422, detail="Karakterin görünüş tarifi boş.")
+    if not request.outputFile.lower().endswith(".jpg"):
+        raise HTTPException(status_code=422, detail="Karakter görseli .jpg olarak kaydedilir.")
+    prompt = character_prompt(request.name, request.appearance)
+    try:
+        content, _ = seedream_image(prompt, CHARACTER_SIZE)
+    except FalError as ex:
+        raise HTTPException(status_code=422, detail=str(ex))
+    import io
+    from PIL import Image
+    target = Path(request.outputFile)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = target.with_suffix(".tmp")
+    # PNG gelse de JPG yazılır (dosya adı sabit uzantılı); yarım dosya görünmesin diye geçici addan taşınır
+    Image.open(io.BytesIO(content)).convert("RGB").save(staging, "JPEG", quality=92)
+    os.replace(staging, target)
+    return {"file": str(target)}
+
+
+# Karakter sesi: ses tarifinden örnek (Qwen VoiceDesign, yerelde, ücretsiz). Kullanıcı onaylayınca karakter
+# bölümlerde bu örnekten klonlanır (Qwen referans yazısını Whisper'la çıkarır, bkz. voice_engines.reference_for).
+class CharacterVoiceRequest(BaseModel):
+    voiceDescription: str
+    outputFile: str                       # Spring verir (assets/characters/... altında .wav)
+
+
+@app.post("/agent/character-voice")
+def character_voice(request: CharacterVoiceRequest):
+    instruct = request.voiceDescription.strip()
+    if not instruct:
+        raise HTTPException(status_code=422, detail="Karakterin ses tarifi boş.")
+    if len(instruct) > 600:
+        raise HTTPException(status_code=422, detail="Ses tarifi en fazla 600 karakter olabilir.")
+    if not request.outputFile.lower().endswith(".wav"):
+        raise HTTPException(status_code=422, detail="Karakter sesi .wav olarak kaydedilir.")
+    target = Path(request.outputFile)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = target.with_name(target.stem + ".tmp.wav")
+    try:
+        voice_engines.design_voice(instruct, staging)
+    except ImportError:
+        raise HTTPException(status_code=422, detail="qwen-tts kurulu değil (agent-python/requirements.txt).")
+    os.replace(staging, target)
+    return {"file": str(target)}
+
+
+# =====================================================================
 # RENDER — part görselleri + sesleri -> final video (ffmpeg), bkz. render.py
 # Uzun sürebilir (dakikalar); Spring bu çağrıyı uzun zaman aşımıyla yapar.
 # =====================================================================
@@ -891,6 +1227,8 @@ class RenderPart(BaseModel):
     audio: str
     images: list[str]        # bölümün sesi boyunca sırayla gösterilecek görseller
     text: str = ""           # Short altyazısı için anlatım metni
+    beats: list[str] | None = None   # hızlı kesim: görsellerle aynı sırada vuruş metinleri
+    cues: list[dict] | None = None   # gerilim anları: [{"time": sn, "sound": tür, "pause": sn}]
 
 
 class RenderRequest(BaseModel):
@@ -903,10 +1241,16 @@ class RenderRequest(BaseModel):
     musicDir: str | None = None   # fon müzikleri (boşsa müziksiz)
     seed: int = 0                 # hareket sırası ve outro/müzik seçimi projeye göre değişsin
     format: str = "LONG"          # SHORT: açılış/outro yok, altyazı var
+    editStyle: str | None = None  # FAST: Short'ta görseller vuruş başında sert kesilir
+    sfxDir: str | None = None     # hızlı kesim ses efektleri (whoosh*, hit*); yoksa üretilir
+    musicFile: str | None = None  # kullanıcının onayladığı fon müziği (kütüphaneden); yoksa musicDir'e bakılır
+    cueSfxDir: str | None = None  # gerilim sesleri kütüphanesi (assets/library/sfx)
 
 
 @app.post("/agent/render")
 def render_endpoint(request: RenderRequest):
+    # Ses modeli ekran kartını doldurur (Qwen ~7 GB); altyazı için Whisper'a yer açılsın
+    voice_engines.unload()
     try:
         return render_video(
             parts=[p.model_dump() for p in request.parts],
@@ -918,6 +1262,10 @@ def render_endpoint(request: RenderRequest):
             music_dir=Path(request.musicDir) if request.musicDir else None,
             seed=request.seed,
             short=request.format == "SHORT",
+            fast=request.editStyle == "FAST",
+            sfx_dir=Path(request.sfxDir) if request.sfxDir else None,
+            music_file=Path(request.musicFile) if request.musicFile else None,
+            cue_dir=Path(request.cueSfxDir) if request.cueSfxDir else None,
         )
     except RenderError as ex:
         # 422: kullanıcıya gösterilebilir kurgu hatası (Spring adım loguna yazar)

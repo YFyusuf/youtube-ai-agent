@@ -38,7 +38,7 @@ public class WorkspaceService {
                     files(brand, n -> n.startsWith("outro-voice-") && n.endsWith(".wav")).size());
         }).toList();
         return new Summary(paths.baseDir(), paths.archiveRoot(), Files.isDirectory(Path.of(paths.archiveRoot())),
-                voices.list().size(), files(Path.of(paths.musicDir()), WorkspaceService::isAudio).size(),
+                voices.list().size(), files(Path.of(paths.musicLibraryDir()), WorkspaceService::isAudio).size(),
                 thumbnailFont(), outros);
     }
 

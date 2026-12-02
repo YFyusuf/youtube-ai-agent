@@ -28,6 +28,14 @@ public class Channel {
     @Column(nullable = false)
     private String voiceFile;
 
+    // Seslendirme motoru; null = VoiceEngine.DEFAULT (Qwen3-TTS)
+    @Enumerated(EnumType.STRING)
+    private VoiceEngine voiceEngine;
+
+    // İçerik türü; null = ContentType.DEFAULT (belgesel)
+    @Enumerated(EnumType.STRING)
+    private ContentType contentType;
+
     // Kanal profili: üretim talimatlarının kanala özel kısımları. Boş alan agent'taki
     // varsayılanı (Curiosity of Things) alır; bkz. agent-python/channel_profile.py
     @Column(columnDefinition = "TEXT")
@@ -47,6 +55,15 @@ public class Channel {
     // Short'ların kurgu stili: DOCUMENTARY (bölüm başına 5 görsel, yumuşak geçiş) ya da
     // FAST (2-3 sn'lik vuruşlar, yapay + gerçek görsel, kelimeye oturan sert kesme). null: DOCUMENTARY
     private String editStyle;
+
+    /** Seçilmediyse varsayılan motor. */
+    public VoiceEngine effectiveVoiceEngine() {
+        return voiceEngine == null ? VoiceEngine.DEFAULT : voiceEngine;
+    }
+
+    public ContentType effectiveContentType() {
+        return contentType == null ? ContentType.DEFAULT : contentType;
+    }
 
     public boolean isFastEdit() {
         return "FAST".equals(editStyle);

@@ -30,6 +30,9 @@ public record ProjectDetailResponse(
         String stockDir,           // doluysa paket stokta, video henüz yüklenmedi
         Long sourceProjectId,      // uzun videodan türetilmiş Short ise kaynak proje
         String shortAngle,         // türetilmiş Short'un odaklandığı an
+        String musicChoice,        // fon müziği: null = seçilmedi, NONE = müziksiz, aksi hâlde dosya adı
+        Long seriesId,             // dizi bölümüyse dizi ve bölüm numarası
+        Integer episodeNumber,
         StepStatus overallStatus,
         Instant createdAt,
         List<StepResponse> steps
@@ -59,6 +62,9 @@ public record ProjectDetailResponse(
                 project.getStockDir(),
                 project.getSourceProjectId(),
                 project.getShortAngle(),
+                project.getMusicChoice(),
+                project.getSeriesId(),
+                project.getEpisodeNumber(),
                 project.getOverallStatus(),
                 project.getCreatedAt(),
                 stepList

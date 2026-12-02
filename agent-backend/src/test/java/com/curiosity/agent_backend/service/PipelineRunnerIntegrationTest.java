@@ -33,6 +33,7 @@ class PipelineRunnerIntegrationTest {
     @Autowired PipelineStepRepository steps;
     @Autowired PublicationService publication;
     @Autowired OutputPaths outputPaths;
+    @Autowired MusicService music;
     @MockitoBean AgentGateway agent;
 
     @Autowired com.curiosity.agent_backend.repository.ChannelRepository channelRepository;
@@ -107,9 +108,9 @@ class PipelineRunnerIntegrationTest {
         when(agent.splitScript("A. B.", "LONG")).thenReturn(new AgentGateway.Split(List.of("A.", "B."), 2, "auto"));
         when(agent.generateImagePrompts("Test", List.of("A.", "B."), "LONG", ScriptPartService.IMAGES_PER_PART, profile(), false))
                 .thenReturn(new AgentGateway.Prompts(fivePrompts(2), null));
-        when(agent.generateTts(anyString(), anyString(), anyString(), anyInt(), any())).thenReturn(new AgentGateway.Media("voice"));
+        when(agent.generateTts(anyString(), anyString(), anyString(), anyString(), anyInt(), any())).thenReturn(new AgentGateway.Media("voice"));
         when(agent.generateImage(anyString(), anyString(), anyInt(), any(), eq("LONG"), anyInt(), any())).thenReturn(new AgentGateway.Media("pic"));
-        when(agent.render(any())).thenReturn(new AgentGateway.Rendered("video.mp4", 25.0, 3, 3, "h264_nvenc", null, true, 0, null, null));
+        when(agent.render(any())).thenReturn(new AgentGateway.Rendered("video.mp4", 25.0, 3, 3, "h264_nvenc", null, true, 0, null, null, null, 0, 0));
         when(agent.generateMetadata(eq("Test"), anyList(), eq("LONG"), any(), eq(false))).thenReturn(new AgentGateway.Metadata(
                 true, 1, List.of(), List.of("A", "B", "C"), "A", "Desc?", List.of("tag"), List.of("#x"), List.of(), null));
 
@@ -121,6 +122,17 @@ class PipelineRunnerIntegrationTest {
         when(agent.inspectPackage(anyString(), anyString(), eq(1920), eq(1080), eq("LONG")))
                 .thenReturn(new AgentGateway.PackageCheck(true, List.of()));
 
+        runner.start(project.getId());
+        // Tam otomatikte bile müzik sorulur: seçilmeden kurgu yapılmaz, motor RENDER'da durur
+        var askMusic = await(project.getId(), p -> p.runState() == RunState.IDLE
+                && p.of(StepType.RENDER) == StepStatus.WAITING);
+        assertEquals(StepStatus.DONE, askMusic.of(StepType.IMAGES));
+        verify(agent, never()).render(any());
+        var library = java.nio.file.Path.of(outputPaths.musicLibraryDir());
+        java.nio.file.Files.createDirectories(library);
+        java.nio.file.Files.write(library.resolve("dark-01.mp3"), new byte[]{1});
+        assertThrows(PipelineInputException.class, () -> music.select(project.getId(), "../secret.mp3"));
+        music.select(project.getId(), "dark-01.mp3");
         runner.start(project.getId());
         var waiting = await(project.getId(), p -> p.runState() == RunState.IDLE
                 && p.of(StepType.PUBLISH) == StepStatus.WAITING);
@@ -144,7 +156,7 @@ class PipelineRunnerIntegrationTest {
         // Kurguya part'lar sırayla, formatın çözünürlüğüyle gider
         verify(agent).render(argThat(job -> job.parts().size() == 2 && job.width() == 1920
                 && job.height() == 1080 && job.outputFile().endsWith("/final/video.mp4")
-                && job.workDir().endsWith("/render")));
+                && job.workDir().endsWith("/render") && job.musicFile().endsWith("/assets/library/music/dark-01.mp3")));
     }
 
     @Test void shortProjectSendsItsFormatToEveryGenerationStep() throws Exception {
@@ -156,10 +168,11 @@ class PipelineRunnerIntegrationTest {
         when(agent.splitScript("A. B.", "SHORT")).thenReturn(new AgentGateway.Split(List.of("A.", "B."), 2, "auto"));
         when(agent.generateImagePrompts("Test", List.of("A.", "B."), "SHORT", ScriptPartService.IMAGES_PER_PART, profile(), false))
                 .thenReturn(new AgentGateway.Prompts(fivePrompts(2), null));
-        when(agent.generateTts(anyString(), anyString(), anyString(), anyInt(), any())).thenReturn(new AgentGateway.Media("voice"));
+        when(agent.generateTts(anyString(), anyString(), anyString(), anyString(), anyInt(), any())).thenReturn(new AgentGateway.Media("voice"));
         when(agent.generateImage(anyString(), anyString(), anyInt(), any(), eq("SHORT"), anyInt(), any())).thenReturn(new AgentGateway.Media("pic"));
-        when(agent.render(any())).thenReturn(new AgentGateway.Rendered("video.mp4", 40.0, 2, 2, "h264_nvenc", null, false, 6, "whisper", "cpu"));
+        when(agent.render(any())).thenReturn(new AgentGateway.Rendered("video.mp4", 40.0, 2, 2, "h264_nvenc", null, false, 6, "whisper", "cpu", null, 0, 0));
         // METADATA taklit edilmedi: motor orada durur, önceki adımlar yeter
+        music.select(project.getId(), MusicService.NONE);   // müziksiz: kurgu beklemeden geçer
 
         runner.start(project.getId());
         var stopped = await(project.getId(), p -> p.runState() == RunState.IDLE
@@ -168,7 +181,7 @@ class PipelineRunnerIntegrationTest {
         // Kurguya dikey çözünürlük, Short formatı ve altyazı için part metinleri gider
         verify(agent).render(argThat(job -> "SHORT".equals(job.format()) && job.width() == 1080
                 && job.height() == 1920 && job.parts().get(0).text().equals("A.")
-                && job.parts().get(1).text().equals("B.")));
+                && job.parts().get(1).text().equals("B.") && job.musicFile() == null));
         var renderLog = steps.findByProjectIdOrderByOrderIndexAsc(project.getId()).stream()
                 .filter(s -> s.getType() == StepType.RENDER).findFirst().orElseThrow().getLog();
         assertTrue(renderLog.contains("Altyazı: 6 satır, zamanlama: Whisper") && renderLog.contains("[işlemci"), renderLog);

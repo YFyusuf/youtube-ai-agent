@@ -1,0 +1,44 @@
+<div class="music" [class.waiting]="waiting()">
+  <p class="music-head">
+    <i class="ti ti-music"></i>
+    @if (waiting()) {
+      <b>Fon müziğini seç.</b> Seçince kurgu kaldığı yerden başlar.
+    } @else if (project().musicChoice === 'NONE') {
+      Müziksiz. İstersen aşağıdan bir parça seç (video yeniden kurgulanır).
+    } @else if (project().musicChoice) {
+      Seçili: <b>{{ label(project().musicChoice!) }}</b>
+    } @else {
+      Fon müziği henüz seçilmedi; kurgu adımı sorar. Şimdiden seçebilirsin.
+    }
+  </p>
+
+  @if (loading()) {
+    <p class="card-message">Yükleniyor…</p>
+  } @else if (tracks().length === 0) {
+    <p class="card-message">Kütüphanede müzik yok (assets/library/music). Müziksiz devam edebilirsin.</p>
+  }
+
+  <ul class="tracks">
+    @for (t of tracks(); track t.name) {
+      <li [class.selected]="project().musicChoice === t.name">
+        <div class="track-name">
+          <b>{{ label(t.name) }}</b>
+          @if (t.recommended) { <span class="tag">Önerilen</span> }
+          <small>{{ t.uses === 0 ? 'Henüz kullanılmadı' : t.uses + ' videoda kullanıldı' }}</small>
+        </div>
+        <audio controls preload="none" [src]="url(t.name)"></audio>
+        @if (project().musicChoice === t.name) {
+          <span class="chosen"><i class="ti ti-check"></i> Seçili</span>
+        } @else {
+          <button class="ghost" (click)="choose(t.name)" [disabled]="locked() || busy()">Bunu kullan</button>
+        }
+      </li>
+    }
+  </ul>
+
+  <button class="ghost none" (click)="choose('NONE')"
+          [disabled]="locked() || busy() || project().musicChoice === 'NONE'">
+    <i class="ti ti-volume-off"></i> Müziksiz devam et
+  </button>
+  @if (message()) { <p class="card-message">{{ message() }}</p> }
+</div>

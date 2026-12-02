@@ -14,19 +14,22 @@ TARGET_WORDS = 7            # ~2.5 sn (XTTS ~2.5 kelime/sn)
 MIN_WORDS = 4
 MAX_WORDS = 10
 STOCK_QUERY_MAX_WORDS = 6
+STOCK_SHARE_DIVISOR = 3     # önce yapay görsel: stok en fazla vuruşların 1/3'ü
 PAUSES = ",.;:?!—"
 
 PROMPT = """Sen '{name}' kanalının kısa video yönetmenisin. Kanal: {description}.
 Dikey (9:16) bir Short/Reels için seslendirme metni aşağıda numaralı VURUŞLARA bölündü; her vuruş
 ekranda 2-3 saniye kalacak. Her vuruş için TEK bir görsel seç.
 
-GÖRSEL TÜRÜ:
-- "stock": gerçek fotoğraf (stok fotoğraf sitesinden aranır). Gerçek bir yer, nesne, doğa, şehir,
-  hayvan ya da anonim insanlar gösterilecekse. "query": 2-{qmax} kelimelik İngilizce arama sorgusu
-  (somut ve aranabilir: "old lighthouse at night", "empty hospital corridor").
-- "ai": yapay görsel. Hayal ürünü, sembolik, tarihsel canlandırma ya da gerçekte fotoğrafı olmayan
-  sahneler için. "prompt": İngilizce tek cümlelik yoğun sahne tarifi (stil ekleme; stil otomatik eklenir).
-- İkisini harmanla; ardışık vuruşlar farklı çekimler olsun (geniş, yakın, detay).
+GÖRSEL TÜRÜ (varsayılan "ai"; "stock" sadece gerçekten gerektiğinde):
+- "ai": yapay görsel. Varsayılan seçim. Hayal ürünü, sembolik, tarihsel canlandırma, karakterler ve
+  gerçekte fotoğrafı olmayan her sahne. "prompt": İngilizce tek cümlelik yoğun sahne tarifi (stil ekleme;
+  stil otomatik eklenir).
+- "stock": gerçek fotoğraf (stok fotoğraf sitesinden aranır). SADECE izleyicinin tanıdığı gerçek bir
+  şeyin gerçek görünmesi gerektiğinde (bilinen bir şehir silüeti, gerçek bir hayvan, uzaydan Dünya).
+  "query": 2-{qmax} kelimelik İngilizce arama sorgusu (somut ve aranabilir: "new york skyline night").
+  En fazla {stock_max} vuruş "stock" olabilir.
+- Ardışık vuruşlar farklı çekimler olsun (geniş, yakın, detay).
 - Gerçek bir kişiyi ya da belirli bir olay anını stok fotoğrafla gösteriyormuş gibi yapma.
 {visual_rules}
 
@@ -65,7 +68,13 @@ def split_beats(text: str) -> list[str]:
 def build_prompt(topic: str, beats: list[str], profile) -> str:
     numbered = "\n".join(f"{i}. {b}" for i, b in enumerate(beats, start=1))
     return PROMPT.format(name=profile.name, description=profile.description, qmax=STOCK_QUERY_MAX_WORDS,
-                         visual_rules=profile.visualRules, topic=topic, numbered=numbered)
+                         stock_max=max_stock(len(beats)), visual_rules=profile.visualRules,
+                         topic=topic, numbered=numbered)
+
+
+def max_stock(count: int) -> int:
+    """Bir videoda izin verilen en fazla stok fotoğraf: vuruşların üçte biri (aşağı yuvarlanır)."""
+    return count // STOCK_SHARE_DIVISOR
 
 
 def parse(raw: str) -> list[dict]:
@@ -94,4 +103,8 @@ def validate(plan: list[dict], count: int) -> list[str]:
             errors.append(f"Vuruş {i}: 'ai' için 'prompt' sahne tarifi gerekli.")
         elif item["source"] == "stock" and not 1 <= len(item["query"].split()) <= STOCK_QUERY_MAX_WORDS:
             errors.append(f"Vuruş {i}: 'stock' için 1-{STOCK_QUERY_MAX_WORDS} kelimelik 'query' gerekli.")
+    stock = sum(1 for item in plan if item["source"] == "stock")
+    if stock > max_stock(count):
+        errors.append(f"Çok fazla stok fotoğraf ({stock}); en fazla {max_stock(count)}. "
+                      "Gerçek görünmesi şart olmayanları 'ai' yap.")
     return errors

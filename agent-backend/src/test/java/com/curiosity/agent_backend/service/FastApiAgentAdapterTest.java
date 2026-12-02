@@ -47,6 +47,15 @@ class FastApiAgentAdapterTest {
             exchange.getResponseBody().write(body);
             exchange.close();
         });
+        var tts = new java.util.concurrent.atomic.AtomicReference<String>();
+        server.createContext("/agent/tts", exchange -> {
+            tts.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] body = "{\"file\":\"part-01.wav\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
         server.start();
         try {
             var agent = new FastApiAgentAdapter("http://127.0.0.1:" + server.getAddress().getPort());
@@ -55,6 +64,12 @@ class FastApiAgentAdapterTest {
             assertNull(upgrade.get(), "HTTP/2 upgrade başlığı gönderilmemeli");
             assertTrue(received.get().contains("\"topic\":\"topic\""), received.get());
             assertEquals(1, script.analysis().wordCount());
+            assertFalse(received.get().contains("\"series\""), "dizi dışı senaryoda series alanı gitmez");
+            // Dizi bölümü: dizi ve karakterler agent'a gider (Python SeriesInfo)
+            agent.generateEpisodeScript("topic", "LONG", null, null, null, new AgentGateway.SeriesInfo("S", "P", 2,
+                    java.util.List.of(new AgentGateway.SeriesCharacterInfo("ELIAS", "Elias", null))), false);
+            assertTrue(received.get().contains("\"series\":{\"name\":\"S\",\"premise\":\"P\",\"episode\":2"), received.get());
+            assertTrue(received.get().contains("\"tag\":\"ELIAS\""), received.get());
             var failure = assertThrows(AgentException.class, () ->
                     agent.generateImage("PRIVATE-PROMPT", "/dir", 1, null, "LONG", 1, null));
             assertInstanceOf(RestClientResponseException.class, failure.getCause());
@@ -64,10 +79,13 @@ class FastApiAgentAdapterTest {
             assertThrows(AgentException.PaidApiApprovalRequired.class, () -> agent.reviewScript("t", "s", "LONG", null, false));
             // Kurgu hatasının sebebi kullanıcıya iletilir
             var renderFailure = assertThrows(AgentException.Rejected.class, () -> agent.render(
-                    new AgentGateway.RenderJob(java.util.List.of(), "o.mp4", "w", 1920, 1080, null, null, 1, "LONG")));
+                    new AgentGateway.RenderJob(java.util.List.of(), "o.mp4", "w", 1920, 1080, null, null, 1, "LONG", "DOCUMENTARY", null, null, null)));
             assertTrue(renderFailure.getMessage().equals("Video kurgulanamadı: Part 2: görsel dosyası yok (part-02.jpg)."));
             assertFalse(output.getAll().contains("private details"));
             assertFalse(output.getAll().contains("PRIVATE-PROMPT"));
+            // Ses motoru agent'a gider (Python "engine" alanını okur)
+            assertEquals("part-01.wav", agent.generateTts("A.", "v.wav", "XTTS", "/dir", 1, null).file());
+            assertTrue(tts.get().contains("\"engine\":\"XTTS\""), tts.get());
         } finally {
             server.stop(0);
         }

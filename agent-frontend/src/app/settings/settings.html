@@ -11,7 +11,8 @@
 <section class="panel">
   <h2><i class="ti ti-broadcast"></i> Kanallar</h2>
   <p class="section-hint">Kanal, projelerin klasörünü ve seslendirmede kullanılacak referans sesi belirler.
-    Ses değişikliği sadece bundan sonra üretilecek seslere uygulanır.</p>
+    Ses ve motor değişikliği sadece bundan sonra üretilecek seslere uygulanır; mevcut sesi yenilemek için
+    bölümün sesini yeniden üret.</p>
 
   @for (d of drafts(); track d.channel.id) {
     <div class="channel-row">
@@ -28,6 +29,22 @@
             }
             @for (v of voices(); track v.file) {
               <option [value]="v.file">{{ v.file }} · {{ v.durationSeconds }} sn</option>
+            }
+          </select>
+        </label>
+        <label>
+          <span class="part-label">Ses motoru</span>
+          <select class="part-editor" [ngModel]="d.voiceEngine" (ngModelChange)="setEngine(d, $event)">
+            @for (e of voiceEngines; track e.value) {
+              <option [value]="e.value">{{ e.label }}</option>
+            }
+          </select>
+        </label>
+        <label>
+          <span class="part-label">İçerik türü</span>
+          <select class="part-editor" [ngModel]="d.contentType" (ngModelChange)="setContentType(d, $event)">
+            @for (t of contentTypes; track t.value) {
+              <option [value]="t.value">{{ t.label }}</option>
             }
           </select>
         </label>
@@ -93,6 +110,9 @@
     <select class="part-editor" [ngModel]="newVoice()" (ngModelChange)="newVoice.set($event)">
       @for (v of voices(); track v.file) { <option [value]="v.file">{{ v.file }}</option> }
     </select>
+    <select class="part-editor" [ngModel]="newContentType()" (ngModelChange)="newContentType.set($event)">
+      @for (t of contentTypes; track t.value) { <option [value]="t.value">{{ t.label }}</option> }
+    </select>
     <button class="btn-secondary" (click)="createChannel()" [disabled]="creating() || !newName().trim() || !newVoice()">
       <i class="ti ti-plus"></i> Kanal ekle
     </button>
@@ -104,7 +124,7 @@
 <!-- Referans sesler -->
 <section class="panel">
   <h2><i class="ti ti-microphone"></i> Referans sesler</h2>
-  <p class="section-hint">XTTS anlatıcının sesini bu kayıttan klonlar. En iyisi 10-30 sn, tek kişi, müziksiz, yankısız temiz konuşma.</p>
+  <p class="section-hint">Ses motoru (Qwen3-TTS ya da XTTS) anlatıcının sesini bu kayıttan klonlar; Qwen ilk kullanımda kaydın ilk ~15 sn'sini yazıya döker. En iyisi 10-30 sn, tek kişi, müziksiz, yankısız temiz konuşma.</p>
 
   @if (voices().length === 0) {
     <p class="status">Henüz ses yok.</p>

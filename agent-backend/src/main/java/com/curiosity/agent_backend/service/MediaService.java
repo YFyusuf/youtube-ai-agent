@@ -4,13 +4,18 @@ import com.curiosity.agent_backend.agent.*;
 import com.curiosity.agent_backend.domain.*;
 import com.curiosity.agent_backend.repository.PartImageRepository;
 import com.curiosity.agent_backend.repository.ScriptPartRepository;
+import com.curiosity.agent_backend.repository.SeriesCharacterRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Supplier;
 
 import static com.curiosity.agent_backend.service.PipelineStepHandler.Result;
@@ -25,37 +30,126 @@ public class MediaService {
     private final PartImageRepository images;
     private final ScriptPartService partService;
     private final PipelineState state;
+    private final SeriesCharacterRepository characters;
 
     public MediaService(AgentGateway agent, OutputPaths paths, ScriptPartRepository parts, PartImageRepository images,
-                        ScriptPartService partService, PipelineState state) {
+                        ScriptPartService partService, PipelineState state, SeriesCharacterRepository characters) {
         this.agent = agent;
         this.paths = paths;
         this.parts = parts;
         this.images = images;
         this.partService = partService;
         this.state = state;
+        this.characters = characters;
+    }
+
+    /**
+     * Dizi bölümünde görsel komutlarında geçen karakterlerin onaylı görselleri ([ETİKET] → kart); dizi dışında boş.
+     * Sahnede geçen bir karakterin onaylı görseli yoksa görsel üretimi hiç başlamaz (tutarlılık bozulmasın).
+     */
+    List<AgentGateway.CharacterReference> characterReferences(VideoProject project, List<String> prompts) {
+        if (project.getSeriesId() == null) return List.of();
+        var seen = new TreeSet<String>();
+        prompts.forEach(p -> seen.addAll(Dialogue.promptTags(p)));
+        if (seen.isEmpty()) return List.of();
+        var refs = new java.util.ArrayList<AgentGateway.CharacterReference>();
+        var missing = new java.util.ArrayList<String>();
+        for (var c : characters.findBySeriesIdOrderByOrderIndexAscIdAsc(project.getSeriesId())) {
+            if (!seen.contains(c.getTag())) continue;
+            if (c.getImageFile() == null) missing.add(c.getName() + " [" + c.getTag() + "]");
+            else refs.add(new AgentGateway.CharacterReference(c.getTag(), c.getName(), c.getImageFile()));
+        }
+        if (!missing.isEmpty())
+            throw new PipelineInputException("Sahnede geçen karakterin onaylı görseli yok: " + String.join(", ", missing)
+                    + ". Diziler sayfasından görselini üretip onayla.");
+        return refs;
+    }
+
+    /**
+     * Dizi bölümünde konuşan karakterlerin onaylı sesleri (etiket → WAV yolu); dizi dışında ya da replik yoksa boş.
+     * Konuşan bir karakterin onaylı sesi yoksa seslendirme hiç başlamaz (yarım bölüm çıkmasın).
+     */
+    Map<String, String> characterVoices(VideoProject project, List<ScriptPart> batch) {
+        if (project.getSeriesId() == null) return Map.of();
+        var spoken = new TreeSet<String>();
+        batch.forEach(part -> spoken.addAll(Dialogue.tags(part.getText())));
+        if (spoken.isEmpty()) return Map.of();
+        var voices = new TreeMap<String, String>();
+        var names = new TreeMap<String, String>();
+        for (var c : characters.findBySeriesIdOrderByOrderIndexAscIdAsc(project.getSeriesId())) {
+            names.put(c.getTag(), c.getName());
+            if (spoken.contains(c.getTag()) && c.getVoiceFile() != null) voices.put(c.getTag(), c.getVoiceFile());
+        }
+        var missing = spoken.stream().filter(tag -> !voices.containsKey(tag))
+                .map(tag -> names.getOrDefault(tag, tag) + " [" + tag + "]").toList();
+        if (!missing.isEmpty())
+            throw new PipelineInputException("Konuşan karakterin onaylı sesi yok: " + String.join(", ", missing)
+                    + ". Diziler sayfasından sesini üretip onayla.");
+        return voices;
     }
 
     Result generate(VideoProject project, StepType type) {
+        if (type == StepType.VOICE) return generateVoices(project, PipelineStepHandler.RunOptions.DEFAULT);
         var batch = parts.findCurrentParts(project.getId());
         if (batch.isEmpty()) return Result.failed("Part yok. Önce SPLIT çalıştırılmalı.");
-        return type == StepType.VOICE ? generateVoices(project, batch) : generateImages(project, batch);
+        return generateImages(project, batch);
     }
 
-    private Result generateVoices(VideoProject project, java.util.List<ScriptPart> batch) {
+    /** VOICE: önce gerilim anları planlanır (bölümlerde yoksa), sonra her bölüm o anlarda duraklamalı seslendirilir. */
+    Result generateVoices(VideoProject project, PipelineStepHandler.RunOptions options) {
+        var batch = parts.findCurrentParts(project.getId());
+        if (batch.isEmpty()) return Result.failed("Part yok. Önce SPLIT çalıştırılmalı.");
         String directory = paths.directory(project, OutputPaths.AUDIO);
         batch.forEach(part -> ScriptPartService.validateText(part.getText()));
+        Map<String, String> voices;
+        try {
+            voices = characterVoices(project, batch);
+        } catch (PipelineInputException ex) {
+            return Result.failed(ex.getMessage());
+        }
+        String cueNote = planCues(project, batch, options);
         int ready = 0;
         for (var part : batch) {
             try {
-                writeAudio(part, project, directory, part.getAudioFile());
+                // Anlar yeni planlandıysa (zamanı yok) eski ses kullanılmaz: duraklamalı yeniden üretilir
+                writeAudio(part, project, directory, PartCues.timed(part) ? part.getAudioFile() : null, voices);
                 ready++;
             } catch (AgentException ex) {
                 return Result.failed("Part " + part.getOrderIndex() + ": " + ex.getMessage()
                         + " Hazır part: " + ready + ".");
             }
         }
-        return Result.done(ready + " bölümün sesi hazır.");
+        String cast = voices.isEmpty() ? "" : "\nKarakter sesleri: " + String.join(", ", voices.keySet());
+        return Result.done(ready + " bölümün sesi hazır.\nSes motoru: "
+                + project.getChannel().effectiveVoiceEngine().label() + cast + cueNote);
+    }
+
+    // Gerilim anları isteğe bağlı: planlanamazsa seslendirme anlarsız sürer, adım düşmez
+    private String planCues(VideoProject project, java.util.List<ScriptPart> batch,
+                            PipelineStepHandler.RunOptions options) {
+        if (batch.stream().allMatch(PartCues::planned)) return describeCues(batch, null);
+        AgentGateway.CuePlan plan;
+        try {
+            plan = agent.planCues(project.getTopic(), batch.stream().map(ScriptPart::getText).toList(),
+                    project.getFormat() == null ? "LONG" : project.getFormat().name(), paths.cueLibraryDir(),
+                    AgentGateway.ChannelProfile.from(project.getChannel()), options.allowPaidApi());
+        } catch (AgentException ex) {
+            batch.forEach(part -> { PartCues.set(part, java.util.List.of()); parts.save(part); });
+            return "\nGerilim anı: planlanamadı, anlarsız seslendirildi (" + ex.getMessage() + ")";
+        }
+        for (int i = 0; i < batch.size(); i++) {
+            var spots = plan == null || plan.cues() == null || i >= plan.cues().size() ? null : plan.cues().get(i);
+            PartCues.plan(batch.get(i), spots, plan == null ? 0 : plan.pauseSeconds());
+            parts.save(batch.get(i));
+        }
+        return describeCues(batch, plan == null ? null : plan.llm());
+    }
+
+    private static String describeCues(java.util.List<ScriptPart> batch, AgentGateway.Llm llm) {
+        var sounds = batch.stream().flatMap(p -> PartCues.of(p).stream())
+                .map(c -> c.sound()).toList();
+        if (sounds.isEmpty()) return "\nGerilim anı: yok (kütüphane boş ya da uygun an seçilmedi)";
+        return "\nGerilim anı: " + sounds.size() + " (" + String.join(", ", sounds) + ")" + LlmUsageText.line(llm);
     }
 
     private Result generateImages(VideoProject project, java.util.List<ScriptPart> batch) {
@@ -67,6 +161,13 @@ public class MediaService {
                         + ": görsel komutu eksik. Önce VISUAL_PROMPTS çalıştırılmalı.");
         }
         String directory = paths.directory(project, OutputPaths.IMAGES);
+        // Dizi bölümü: sahnelerde geçen karakterlerin onaylı görselleri önceden denetlenir
+        try {
+            characterReferences(project, byPart.values().stream().flatMap(java.util.List::stream)
+                    .filter(i -> !i.isUpload() && !i.isStock()).map(PartImage::getPrompt).toList());
+        } catch (PipelineInputException ex) {
+            return Result.failed(ex.getMessage());
+        }
         // Bu videoda kullanılan Pexels fotoğrafları tekrar gelmesin
         var used = new java.util.ArrayList<String>(byPart.values().stream().flatMap(java.util.List::stream)
                 .map(PartImage::getStockId).filter(java.util.Objects::nonNull).toList());
@@ -91,7 +192,8 @@ public class MediaService {
             var part = parts.findWithProjectById(partId).orElseThrow(() -> new PipelineInputException("Part bulunamadı."));
             ScriptPartService.validateText(part.getText());
             var project = part.getProject(); // findWithProjectById ile yüklü
-            return writeAudio(part, project, paths.directory(project, OutputPaths.AUDIO), null);
+            return writeAudio(part, project, paths.directory(project, OutputPaths.AUDIO), null,
+                    characterVoices(project, List.of(part)));
         });
     }
 
@@ -154,12 +256,37 @@ public class MediaService {
     }
 
     // Proje ayrıca verilir: toplu üretimde part.getProject() yüklenmemiş (lazy) olabilir
-    private ScriptPart writeAudio(ScriptPart part, VideoProject project, String directory, String cachedFile) {
-        var result = agent.generateTts(part.getText(), paths.voiceFile(project.getChannel()),
-                directory, part.getOrderIndex(), cachedFile);
+    private ScriptPart writeAudio(ScriptPart part, VideoProject project, String directory, String cachedFile,
+                                  Map<String, String> voices) {
+        var cues = PartCues.of(part);
+        String engine = project.getChannel().effectiveVoiceEngine().name();
+        if (!voices.isEmpty() && !Dialogue.tags(part.getText()).isEmpty()) {
+            // Dizi bölümü, çok sesli: anlatım kanal sesiyle, her replik kendi karakterinin onaylı sesiyle
+            var result = agent.speakAs(part.getText(), paths.voiceFile(project.getChannel()), engine, voices,
+                    directory, part.getOrderIndex(), cachedFile, cues.stream().map(PartCues.Cue::sentence).toList(),
+                    cues.isEmpty() ? 0 : cues.getFirst().pause());
+            if (result == null || result.file() == null || result.file().isBlank()) throw new AgentException();
+            if (result.file().equals(cachedFile)) return part;
+            part.setAudioFile(result.file());
+            if (!cues.isEmpty()) PartCues.timeAll(part, result.cueTimes());
+            return parts.save(part);
+        }
+        if (cues.isEmpty()) {
+            var result = agent.generateTts(part.getText(), paths.voiceFile(project.getChannel()), engine,
+                    directory, part.getOrderIndex(), cachedFile);
+            if (result == null || result.file() == null || result.file().isBlank()) throw new AgentException();
+            if (result.file().equals(cachedFile)) return part;
+            part.setAudioFile(result.file());
+            return parts.save(part);
+        }
+        // Gerilim anlarında duraklamalı seslendirme; anların zamanı kurguya saklanır
+        var result = agent.speakWithPauses(part.getText(), paths.voiceFile(project.getChannel()), engine, directory,
+                part.getOrderIndex(), cachedFile, cues.stream().map(PartCues.Cue::sentence).toList(),
+                cues.getFirst().pause());
         if (result == null || result.file() == null || result.file().isBlank()) throw new AgentException();
         if (result.file().equals(cachedFile)) return part;
         part.setAudioFile(result.file());
+        PartCues.timeAll(part, result.cueTimes());
         return parts.save(part);
     }
 
@@ -223,8 +350,14 @@ public class MediaService {
             if (stock.stockId() != null) used.add(stock.stockId());
             return images.save(image);
         }
-        var result = agent.generateImage(image.getPrompt(), directory, part.getOrderIndex(), cachedFile,
-                project.getFormat().name(), image.getOrderIndex(), AgentGateway.ChannelProfile.from(project.getChannel()));
+        var refs = characterReferences(project, List.of(image.getPrompt()));
+        var profile = AgentGateway.ChannelProfile.from(project.getChannel());
+        // Karakterli sahne: onaylı kart(lar) referans (Seedream); diğerleri eski yoldan (Flux)
+        var result = refs.isEmpty()
+                ? agent.generateImage(image.getPrompt(), directory, part.getOrderIndex(), cachedFile,
+                        project.getFormat().name(), image.getOrderIndex(), profile)
+                : agent.generateSceneImage(image.getPrompt(), directory, part.getOrderIndex(), cachedFile,
+                        project.getFormat().name(), image.getOrderIndex(), profile, refs);
         if (result == null || result.file() == null || result.file().isBlank()) throw new AgentException();
         if (result.file().equals(cachedFile)) return image;
         image.setFile(result.file());

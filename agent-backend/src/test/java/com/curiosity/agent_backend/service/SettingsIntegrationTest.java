@@ -85,6 +85,15 @@ class SettingsIntegrationTest {
         assertEquals(Boolean.FALSE, profiled.getQuestionEnding());
         assertEquals("pastel 3D", channels.update(channel.getId(), "Yeni Ad " + tag, null, null).getVisualStyle());
 
+        // İçerik türü: seçilmediyse belgesel; dizi seçilebilir, bilinmeyen tür reddedilir
+        assertEquals(com.curiosity.agent_backend.domain.ContentType.DOCUMENTARY, channel.effectiveContentType());
+        var series = channels.update(channel.getId(), null, null, null, "series", null);
+        assertEquals(com.curiosity.agent_backend.domain.ContentType.SERIES, series.getContentType());
+        assertEquals("SERIES", com.curiosity.agent_backend.dto.ChannelResponse.from(series).contentType());
+        assertThrows(PipelineInputException.class, () -> channels.update(channel.getId(), null, null, null, "vlog", null));
+        var seriesChannel = channels.create("Dizi " + tag, voice, null, "SERIES", null);
+        assertEquals(com.curiosity.agent_backend.domain.ContentType.SERIES, seriesChannel.getContentType());
+
         // Özet: kanalın outro durumu ve çalışma alanı yolları
         var brand = Files.createDirectories(Path.of(paths.brandDir(updated)));
         Files.write(brand.resolve("outro.png"), new byte[]{1});

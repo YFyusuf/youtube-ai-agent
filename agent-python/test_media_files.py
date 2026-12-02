@@ -41,12 +41,12 @@ class AgentMediaEndpointTest(unittest.TestCase):
         # Import the app without reading local secrets or creating a provider client.
         with patch("dotenv.load_dotenv"), patch("google.genai.Client"):
             import main
-        with TemporaryDirectory() as directory, patch.object(main, "get_tts_model") as model:
+        with TemporaryDirectory() as directory, patch.object(main.voice_engines, "get") as model:
             speaker = Path(directory) / "reference.wav"
             speaker.touch()
-            def synthesize(**kwargs):
-                Path(kwargs["file_path"]).write_bytes(b"mock audio")
-            model.return_value.tts_to_file.side_effect = synthesize
+            def synthesize(text, speaker_path, target):
+                Path(target).write_bytes(b"mock audio")
+            model.return_value.synth.side_effect = synthesize
             request = {"text": "Test.", "index": 1, "outputDir": directory}
             with patch.object(main, "SPEAKER_WAV", str(speaker)), TestClient(main.app) as client:
                 def generate(**extra):
@@ -67,18 +67,27 @@ class AgentMediaEndpointTest(unittest.TestCase):
         from fastapi.testclient import TestClient
         with patch("dotenv.load_dotenv"), patch("google.genai.Client"):
             import main
-        with TemporaryDirectory() as directory, patch.object(main, "get_tts_model") as model:
+        with TemporaryDirectory() as directory, patch.object(main.voice_engines, "get") as model:
             voice = Path(directory) / "channel-voice.wav"
             voice.touch()
-            def synthesize(**kwargs):
-                Path(kwargs["file_path"]).write_bytes(b"mock audio")
-            model.return_value.tts_to_file.side_effect = synthesize
+            def synthesize(text, speaker_path, target):
+                Path(target).write_bytes(b"mock audio")
+            model.return_value.synth.side_effect = synthesize
             with patch.object(main, "SPEAKER_WAV", str(Path(directory) / "missing.wav")), \
                     TestClient(main.app) as client:
                 ok = client.post("/agent/tts", json={"text": "Test.", "index": 3, "outputDir": directory,
                                                      "speakerWav": str(voice)})
                 self.assertEqual(200, ok.status_code)
                 self.assertEqual("part-03.wav", Path(ok.json()["file"]).name)
-                self.assertEqual(str(voice), model.return_value.tts_to_file.call_args.kwargs["speaker_wav"])
+                self.assertEqual(voice, model.return_value.synth.call_args.args[1])
+                self.assertEqual("QWEN", model.call_args.args[0])          # boş motor = varsayılan
+                self.assertEqual("Qwen3-TTS", ok.json()["engine"])
+                xtts = client.post("/agent/tts", json={"text": "Test.", "index": 5, "outputDir": directory,
+                                                       "speakerWav": str(voice), "engine": "xtts"})
+                self.assertEqual(200, xtts.status_code)
+                self.assertEqual("XTTS", model.call_args.args[0])
+                unknown = client.post("/agent/tts", json={"text": "Test.", "index": 6, "outputDir": directory,
+                                                          "speakerWav": str(voice), "engine": "piper"})
+                self.assertEqual(400, unknown.status_code)
                 missing = client.post("/agent/tts", json={"text": "Test.", "index": 4, "outputDir": directory})
                 self.assertEqual(500, missing.status_code)

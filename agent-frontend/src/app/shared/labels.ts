@@ -10,6 +10,11 @@ export const STATUS_LABELS: Record<string, string> = {
   WAITING: 'Seni bekliyor',
 };
 
+// Kanalın içerik türü (Ayarlar + yeni video kartları)
+export const CONTENT_TYPE_LABELS: Record<'DOCUMENTARY' | 'SERIES', string> = {
+  DOCUMENTARY: 'Belgesel', SERIES: 'Dizi',
+};
+
 export function stepLabel(type: string | null | undefined): string {
   return type ? STEP_LABELS[type] ?? type : '';
 }

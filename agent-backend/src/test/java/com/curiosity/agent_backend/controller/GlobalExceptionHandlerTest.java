@@ -15,7 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class GlobalExceptionHandlerTest {
     @Test void projectEndpointExposesOnlyBusinessValidationMessages() throws Exception {
         var projects = mock(VideoProjectService.class);
-        var mvc = MockMvcBuilders.standaloneSetup(new VideoProjectController(projects, null, null, null, null, null, null))
+        var mvc = MockMvcBuilders.standaloneSetup(new VideoProjectController(projects, null, null, null, null, null, null, null))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         when(projects.getProject(99L))
                 .thenThrow(new PipelineInputException("Proje bulunamadı."))

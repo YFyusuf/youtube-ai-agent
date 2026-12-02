@@ -1,7 +1,8 @@
 import { Component, effect, inject, input, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
+import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { ProjectResponse, ProjectService, ShortIdea } from '../../../services/project';
+import { ChannelResponse, ProjectResponse, ProjectService, ShortIdea } from '../../../services/project';
 import { stepLabel } from '../../../shared/labels';
 
 /**
@@ -10,7 +11,7 @@ import { stepLabel } from '../../../shared/labels';
  */
 @Component({
   selector: 'app-short-derive',
-  imports: [RouterLink],
+  imports: [RouterLink, FormsModule],
   templateUrl: './short-derive.html',
   styleUrl: './short-derive.scss'
 })
@@ -26,8 +27,12 @@ export class ShortDerive {
   busy = signal(false);
   creatingIndex = signal<number | null>(null);
   message = signal<{ text: string; error: boolean } | null>(null);
+  // Short'un açılacağı kanal; null = bu videonun kanalı (ör. dizi kesiti TikTok/IG kanalına)
+  channels = signal<ChannelResponse[]>([]);
+  targetChannelId = signal<number | null>(null);
 
   constructor() {
+    this.projectService.getChannels().subscribe({ next: list => this.channels.set(list), error: () => {} });
     effect(() => {
       const id = this.projectId();
       this.ideas.set([]);
@@ -63,7 +68,7 @@ export class ShortDerive {
   create(idea: ShortIdea, index: number): void {
     this.creatingIndex.set(index);
     this.message.set(null);
-    this.projectService.createShort(this.projectId(), idea).subscribe({
+    this.projectService.createShort(this.projectId(), idea, this.targetChannelId()).subscribe({
       next: created => this.router.navigate(['/projects', created.id]),
       error: (err: HttpErrorResponse) => {
         this.creatingIndex.set(null);

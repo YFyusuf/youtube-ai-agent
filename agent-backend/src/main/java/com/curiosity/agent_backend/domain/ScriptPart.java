@@ -25,6 +25,11 @@ public class ScriptPart {
 
     private String audioFile;
 
+    // Gerilim anları (JSON): [{"sentence":3,"sound":"impact","pause":1.6,"time":41.2}].
+    // null = henüz planlanmadı (VOICE planlar), "[]" = bu bölümde an yok. time null: ses bu anlarla üretilmedi.
+    @Column(columnDefinition = "TEXT")
+    private String cues;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "project_id", nullable = false)
     private VideoProject project;

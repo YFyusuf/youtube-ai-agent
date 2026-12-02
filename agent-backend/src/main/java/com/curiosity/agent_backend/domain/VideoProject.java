@@ -66,9 +66,17 @@ public class VideoProject {
     @Column(columnDefinition = "TEXT")
     private String shortHook;
 
+    // Dizi bölümü: hangi dizinin kaçıncı bölümü (dizi dışı projede null). Id tutulur (bkz. sourceProjectId)
+    private Long seriesId;
+    private Integer episodeNumber;
+
     // Uzun projeden önerilen Short fikirleri (JSON); sayfa yenilenince kaybolmasın diye saklanır
     @Column(columnDefinition = "TEXT")
     private String shortIdeas;
+
+    // Fon müziği seçimi: null = henüz seçilmedi (RENDER bekler), "NONE" = müziksiz,
+    // aksi hâlde assets/library/music içindeki dosya adı. Kullanıcı onaylamadan müzik eklenmez.
+    private String musicChoice;
 
     // METADATA adımının çıktısı; kullanıcı arayüzden düzenleyebilir
     @Embedded

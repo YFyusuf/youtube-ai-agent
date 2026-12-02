@@ -47,11 +47,18 @@ export type RunState = 'IDLE' | 'ACTIVE' | 'AWAITING_APPROVAL' | 'AWAITING_PAID_
 
 export type VideoFormat = 'LONG' | 'SHORT';
 
+// Seslendirme motoru: Qwen3-TTS (varsayılan) ya da XTTS v2
+export type VoiceEngine = 'QWEN' | 'XTTS';
+// Kanalın içerik türü: anlatıcılı belgesel ya da karakterli dizi
+export type ContentType = 'DOCUMENTARY' | 'SERIES';
+
 export interface ChannelResponse {
   id: number;
   slug: string;
   name: string;
   voiceFile: string;
+  voiceEngine: VoiceEngine;
+  contentType: ContentType;
   profile: ChannelProfile;
 }
 
@@ -125,10 +132,47 @@ export interface ProjectDetailResponse {
   stockDir: string | null;     // doluysa paket stokta, video henüz yüklenmedi
   sourceProjectId: number | null;  // uzun videodan türetilmiş Short ise kaynak proje
   shortAngle: string | null;       // türetilmiş Short'un odaklandığı an
+  musicChoice: string | null;      // fon müziği: null = seçilmedi (kurgu bekler), 'NONE' = müziksiz, aksi hâlde dosya adı
+  seriesId: number | null;         // dizi bölümüyse dizi ve bölüm numarası
+  episodeNumber: number | null;
   overallStatus: string;
   createdAt: string;
   steps: StepResponse[];
 }
+// Dizi karakteri: tag senaryodaki replik etiketi ([MIRA_VALE]: ...), sonradan değişmez
+export interface SeriesCharacter {
+  id: number;
+  name: string;
+  tag: string;
+  appearance: string | null;        // görünüş (görsel için, İngilizce)
+  personality: string | null;       // kişilik ve konuşma tarzı (senaryo için)
+  voiceDescription: string | null;  // ses tarifi
+  hasImage: boolean;                // onaylı karakter görseli var mı
+  hasVoice: boolean;                // onaylı karakter sesi var mı
+}
+export type CharacterInput = Pick<SeriesCharacter, 'name' | 'appearance' | 'personality' | 'voiceDescription'>;
+
+export interface SeriesResponse {
+  id: number;
+  channelId: number;
+  channelName: string;
+  name: string;
+  premise: string | null;   // dünya/hikâye özeti (İngilizce, senaryo yazarına gider)
+  episodeCount: number;
+  characters: SeriesCharacter[];
+}
+
+// Fon müziği kütüphanesinden öneriler (tek seferlik üretilmiş parçalar)
+export interface MusicTrack {
+  name: string;          // dosya adı (assets/library/music)
+  uses: number;          // başka kaç videoda seçildi
+  recommended: boolean;  // en az kullanılan: önerilen
+}
+export interface MusicOptions {
+  choice: string | null;
+  tracks: MusicTrack[];
+}
+
 // Bölüm: bir ses dosyası (~2 dk) + sesi boyunca sırayla gösterilen görseller
 export interface PartResponse {
   id: number;
@@ -190,8 +234,10 @@ export class ProjectService {
     return this.http.post<ShortIdeasResponse>(
       `${this.baseUrl}/${projectId}/shorts/ideas?allowPaidApi=${allowPaidApi}`, {});
   }
-  createShort(projectId: number, idea: ShortIdea): Observable<ProjectResponse> {
-    return this.http.post<ProjectResponse>(`${this.baseUrl}/${projectId}/shorts`, idea);
+  // channelId null: Short kaynağın kanalında açılır
+  createShort(projectId: number, idea: ShortIdea, channelId: number | null = null): Observable<ProjectResponse> {
+    const query = channelId === null ? '' : `?channelId=${channelId}`;
+    return this.http.post<ProjectResponse>(`${this.baseUrl}/${projectId}/shorts${query}`, idea);
   }
 
   getChannels(): Observable<ChannelResponse[]> {
@@ -199,13 +245,16 @@ export class ProjectService {
   }
 
   // ---- Ayarlar ----
-  createChannel(name: string, voiceFile: string): Observable<ChannelResponse> {
-    return this.http.post<ChannelResponse>('http://localhost:8080/api/channels', { name, voiceFile });
+  createChannel(name: string, voiceFile: string, contentType: ContentType = 'DOCUMENTARY'): Observable<ChannelResponse> {
+    return this.http.post<ChannelResponse>('http://localhost:8080/api/channels', { name, voiceFile, contentType });
   }
   // null alan (ve profil) değişmez; slug hiç değişmez
   updateChannel(id: number, name: string | null, voiceFile: string | null,
-                profile: ChannelProfile | null = null): Observable<ChannelResponse> {
-    return this.http.put<ChannelResponse>(`http://localhost:8080/api/channels/${id}`, { name, voiceFile, profile });
+                profile: ChannelProfile | null = null,
+                voiceEngine: VoiceEngine | null = null,
+                contentType: ContentType | null = null): Observable<ChannelResponse> {
+    return this.http.put<ChannelResponse>(`http://localhost:8080/api/channels/${id}`,
+      { name, voiceFile, voiceEngine, contentType, profile });
   }
   // Profil alanlarının varsayılan metinleri (agent'tan; agent kapalıysa hata)
   getProfileDefaults(): Observable<Record<string, string | boolean>> {
@@ -226,15 +275,73 @@ export class ProjectService {
   getWorkspace(): Observable<WorkspaceSummary> {
     return this.http.get<WorkspaceSummary>('http://localhost:8080/api/settings/workspace');
   }
-  // channelId/format boş giderse backend varsayılan kanal + LONG kullanır
+  // channelId/format boş giderse backend varsayılan kanal + LONG kullanır;
+  // seriesId doluysa proje o dizinin bir sonraki bölümü olur
   createProject(topic: string, folderName?: string, channelId?: number | null,
-                format?: VideoFormat): Observable<ProjectResponse> {
+                format?: VideoFormat, seriesId: number | null = null): Observable<ProjectResponse> {
     return this.http.post<ProjectResponse>(this.baseUrl, {
       topic,
       folderName: folderName || null,
       channelId: channelId ?? null,
-      format: format ?? null
+      format: format ?? null,
+      seriesId
     });
+  }
+
+  // ---- Diziler ----
+  getSeries(channelId: number | null = null): Observable<SeriesResponse[]> {
+    const query = channelId === null ? '' : `?channelId=${channelId}`;
+    return this.http.get<SeriesResponse[]>(`http://localhost:8080/api/series${query}`);
+  }
+  createSeries(channelId: number, name: string, premise: string | null): Observable<SeriesResponse> {
+    return this.http.post<SeriesResponse>('http://localhost:8080/api/series', { channelId, name, premise });
+  }
+  updateSeries(id: number, name: string, premise: string | null): Observable<SeriesResponse> {
+    return this.http.put<SeriesResponse>(`http://localhost:8080/api/series/${id}`, { name, premise });
+  }
+  deleteSeries(id: number): Observable<void> {
+    return this.http.delete<void>(`http://localhost:8080/api/series/${id}`);
+  }
+  addCharacter(seriesId: number, input: CharacterInput): Observable<SeriesCharacter> {
+    return this.http.post<SeriesCharacter>(`http://localhost:8080/api/series/${seriesId}/characters`, input);
+  }
+  updateCharacter(id: number, input: CharacterInput): Observable<SeriesCharacter> {
+    return this.http.put<SeriesCharacter>(`http://localhost:8080/api/series/characters/${id}`, input);
+  }
+  deleteCharacter(id: number): Observable<void> {
+    return this.http.delete<void>(`http://localhost:8080/api/series/characters/${id}`);
+  }
+  // Karakter kartı görseli: adaylar (en yenisi önce), yeni aday üret (fal.ai), onayla
+  getImageCandidates(characterId: number): Observable<string[]> {
+    return this.http.get<string[]>(`http://localhost:8080/api/series/characters/${characterId}/image-candidates`);
+  }
+  generateCharacterImage(characterId: number): Observable<string[]> {
+    return this.http.post<string[]>(`http://localhost:8080/api/series/characters/${characterId}/image-candidates`, {});
+  }
+  approveCharacterImage(characterId: number, file: string): Observable<SeriesCharacter> {
+    return this.http.put<SeriesCharacter>(`http://localhost:8080/api/series/characters/${characterId}/image`, { file });
+  }
+  characterImageUrl(characterId: number, version = 0): string {
+    return `http://localhost:8080/api/series/characters/${characterId}/image?v=${version}`;
+  }
+  characterCandidateUrl(characterId: number, file: string): string {
+    return `http://localhost:8080/api/series/characters/${characterId}/image-candidates/${encodeURIComponent(file)}`;
+  }
+  // Karakter kartı sesi: ses tarifinden aday üret (yerelde), dinle, onayla
+  getVoiceCandidates(characterId: number): Observable<string[]> {
+    return this.http.get<string[]>(`http://localhost:8080/api/series/characters/${characterId}/voice-candidates`);
+  }
+  generateCharacterVoice(characterId: number): Observable<string[]> {
+    return this.http.post<string[]>(`http://localhost:8080/api/series/characters/${characterId}/voice-candidates`, {});
+  }
+  approveCharacterVoice(characterId: number, file: string): Observable<SeriesCharacter> {
+    return this.http.put<SeriesCharacter>(`http://localhost:8080/api/series/characters/${characterId}/voice`, { file });
+  }
+  characterVoiceUrl(characterId: number, version = 0): string {
+    return `http://localhost:8080/api/series/characters/${characterId}/voice?v=${version}`;
+  }
+  characterVoiceCandidateUrl(characterId: number, file: string): string {
+    return `http://localhost:8080/api/series/characters/${characterId}/voice-candidates/${encodeURIComponent(file)}`;
   }
   updateFolder(projectId: number, folderName: string): Observable<ProjectDetailResponse> {
     return this.http.put<ProjectDetailResponse>(
@@ -252,6 +359,17 @@ export class ProjectService {
   }
   selectThumbnail(projectId: number, index: number): Observable<ProjectDetailResponse> {
     return this.http.put<ProjectDetailResponse>(`${this.baseUrl}/${projectId}/thumbnail`, { index });
+  }
+
+  // Fon müziği: öneriler, dinleme, seçim ('NONE' = müziksiz). Seçilmeden kurgu beklemede kalır.
+  getMusic(projectId: number): Observable<MusicOptions> {
+    return this.http.get<MusicOptions>(`${this.baseUrl}/${projectId}/music`);
+  }
+  selectMusic(projectId: number, choice: string): Observable<ProjectDetailResponse> {
+    return this.http.put<ProjectDetailResponse>(`${this.baseUrl}/${projectId}/music`, { choice });
+  }
+  musicUrl(name: string): string {
+    return `http://localhost:8080/api/music/library/${encodeURIComponent(name)}`;
   }
 
   // Yayın paketi: indirilecek dosyalar ve yayın linkinin kaydı

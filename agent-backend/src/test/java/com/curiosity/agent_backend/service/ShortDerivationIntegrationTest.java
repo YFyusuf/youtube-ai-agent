@@ -90,6 +90,26 @@ class ShortDerivationIntegrationTest {
         verify(agent).generateScript(chosen.title(), "SHORT", expected, null, profile(), false);
     }
 
+    @Test void aShortCanBeOpenedInAnotherChannel() {
+        var source = longWithScript();
+        var tiktok = new com.curiosity.agent_backend.domain.Channel();
+        tiktok.setSlug("kisa-" + tag);
+        tiktok.setName("Kısa " + tag);
+        tiktok.setVoiceFile("curiosity-narrator.wav");
+        tiktok = channelRepository.save(tiktok);
+        var idea = new ShortDerivationService.Idea("Clip " + tag, "Something knocked twice.", "Vuruşlar");
+
+        var clip = shorts.createShort(source.getId(), idea, tiktok.getId());
+        assertEquals(tiktok.getId(), clip.getChannel().getId());
+        assertEquals(VideoFormat.SHORT, clip.getFormat());
+        assertEquals(source.getId(), clip.getSourceProjectId());     // kaynağa bağlı kalır
+        assertEquals(List.of(clip.getId()),
+                shorts.derivedShorts(source.getId()).stream().map(VideoProject::getId).toList());
+        // Kanal verilmezse kaynağın kanalı
+        assertEquals(source.getChannel().getId(), shorts.createShort(source.getId(), idea, null).getChannel().getId());
+        assertThrows(PipelineInputException.class, () -> shorts.createShort(source.getId(), idea, -1L));
+    }
+
     @Test void onlyLongVideosWithAScriptCanBeDerivedAndPaidApiNeedsApproval() {
         var noScript = projects.createProject("Empty " + tag, "empty-" + tag, null, null);
         var idea = new ShortDerivationService.Idea("T", "A hook here.", "Bir an.");

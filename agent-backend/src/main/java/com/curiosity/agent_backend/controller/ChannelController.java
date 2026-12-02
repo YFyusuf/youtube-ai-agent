@@ -24,11 +24,13 @@ public class ChannelController {
 
     @PostMapping
     public ChannelResponse create(@RequestBody ChannelRequest request) {
-        return ChannelResponse.from(channels.create(request.name(), request.voiceFile(), request.profile()));
+        return ChannelResponse.from(channels.create(request.name(), request.voiceFile(), request.voiceEngine(),
+                request.contentType(), request.profile()));
     }
 
     @PutMapping("/{id}")
     public ChannelResponse update(@PathVariable Long id, @RequestBody ChannelRequest request) {
-        return ChannelResponse.from(channels.update(id, request.name(), request.voiceFile(), request.profile()));
+        return ChannelResponse.from(channels.update(id, request.name(), request.voiceFile(), request.voiceEngine(),
+                request.contentType(), request.profile()));
     }
 }

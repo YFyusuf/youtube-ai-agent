@@ -60,12 +60,22 @@ public class ShortDerivationService {
     /** Seçilen fikirden kaynağa bağlı Short projesi açar (aynı kanal). */
     @Transactional
     public VideoProject createShort(Long longId, Idea idea) {
+        return createShort(longId, idea, null);
+    }
+
+    /**
+     * Seçilen fikirden kaynağa bağlı Short projesi açar. targetChannelId: Short'un açılacağı kanal
+     * (ör. ayrı TikTok/IG kanalı); null = kaynağın kanalı. Senaryo, ses ve görseller hedef kanalın
+     * profili, sesi ve motoruyla üretilir; gerçekler kaynak senaryodan gelir.
+     */
+    @Transactional
+    public VideoProject createShort(Long longId, Idea idea, Long targetChannelId) {
         if (idea == null || blank(idea.title()) || blank(idea.hook()) || blank(idea.angle()))
             throw new PipelineInputException("Short için başlık, kanca ve odak gerekli.");
         var source = sourceOf(longId);
         var title = idea.title().trim();
-        var created = projectService.createProject(title, uniqueFolder(title), source.getChannel().getId(),
-                VideoFormat.SHORT);
+        var channelId = targetChannelId == null ? source.getChannel().getId() : targetChannelId;
+        var created = projectService.createProject(title, uniqueFolder(title), channelId, VideoFormat.SHORT);
         created.setSourceProjectId(source.getId());
         created.setShortHook(idea.hook().trim());
         created.setShortAngle(idea.angle().trim());

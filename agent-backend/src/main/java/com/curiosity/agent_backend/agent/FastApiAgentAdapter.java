@@ -26,14 +26,18 @@ public class FastApiAgentAdapter implements AgentGateway {
     private static final Set<String> LLM_OPERATIONS =
             Set.of("/agent/script", "/agent/short-ideas", "/agent/beats", "/agent/review", "/agent/image-prompts", "/agent/metadata", "/agent/thumbnail");
     // 422 ile dönen sebebi kullanıcıya iletilen uçlar (eksik dosya, fal.ai hatası vb.)
-    private static final Map<String, String> REJECTION_PREFIX = Map.of(
-            "/agent/render", "Video kurgulanamadı: ",
-            "/agent/image", "Görsel üretilemedi: ",
-            "/agent/stock-image", "Gerçek fotoğraf alınamadı: ",
-            "/agent/beats", "Vuruş planı üretilemedi: ",
-            "/agent/short-ideas", "Short fikri üretilemedi: ",
-            "/agent/thumbnail", "Kapak üretilemedi: ",
-            "/agent/metadata", "Metadata üretilemedi: ");
+    private static final Map<String, String> REJECTION_PREFIX = Map.ofEntries(
+            Map.entry("/agent/render", "Video kurgulanamadı: "),
+            Map.entry("/agent/image", "Görsel üretilemedi: "),
+            Map.entry("/agent/character-image", "Karakter görseli üretilemedi: "),
+            Map.entry("/agent/character-voice", "Karakter sesi üretilemedi: "),
+            Map.entry("/agent/tts", "Seslendirme yapılamadı: "),
+            Map.entry("/agent/stock-image", "Gerçek fotoğraf alınamadı: "),
+            Map.entry("/agent/beats", "Vuruş planı üretilemedi: "),
+            Map.entry("/agent/cues", "Gerilim anları planlanamadı: "),
+            Map.entry("/agent/short-ideas", "Short fikri üretilemedi: "),
+            Map.entry("/agent/thumbnail", "Kapak üretilemedi: "),
+            Map.entry("/agent/metadata", "Metadata üretilemedi: "));
     private final RestClient restClient;
     // Kurgu 15 dk'lık bir videoda 10 dk'yı geçebilir: ayrı, uzun zaman aşımlı istemci
     private final RestClient renderClient;
@@ -105,11 +109,18 @@ public class FastApiAgentAdapter implements AgentGateway {
     @Override
     public Script generateScript(String topic, String format, ScriptSource source, ScriptRevision revision,
                                  ChannelProfile channel, boolean allowPaidApi) {
+        return generateEpisodeScript(topic, format, source, revision, channel, null, allowPaidApi);
+    }
+
+    @Override
+    public Script generateEpisodeScript(String topic, String format, ScriptSource source, ScriptRevision revision,
+                                        ChannelProfile channel, SeriesInfo series, boolean allowPaidApi) {
         var body = new HashMap<String, Object>(); // kaynak alanları null olabilir
         body.put("topic", topic);
         body.put("format", format);
         body.put("channel", channel);
         body.put("allowPaidApi", allowPaidApi);
+        if (series != null) body.put("series", series);
         if (source != null) {
             body.put("sourceScript", source.script());
             body.put("angle", source.angle());
@@ -138,10 +149,18 @@ public class FastApiAgentAdapter implements AgentGateway {
     @Override
     public Review reviewScript(String topic, String script, String format, ChannelProfile channel,
                                boolean allowPaidApi) {
+        return reviewEpisodeScript(topic, script, format, channel, null, allowPaidApi);
+    }
+
+    @Override
+    public Review reviewEpisodeScript(String topic, String script, String format, ChannelProfile channel,
+                                      SeriesInfo series, boolean allowPaidApi) {
+        var body = new HashMap<String, Object>(withChannel(Map.of("topic", topic, "script", script, "format", format,
+                "allowPaidApi", allowPaidApi), channel));
+        if (series != null) body.put("series", series);
         return request("/agent/review", () -> restClient.post()
                 .uri("/agent/review")
-                .body(withChannel(Map.of("topic", topic, "script", script, "format", format,
-                        "allowPaidApi", allowPaidApi), channel))
+                .body(body)
                 .retrieve()
                 .body(Review.class));
     }
@@ -158,29 +177,102 @@ public class FastApiAgentAdapter implements AgentGateway {
     @Override
     public Prompts generateImagePrompts(String topic, List<String> parts, String format, int perPart,
                                         ChannelProfile channel, boolean allowPaidApi) {
+        return generateEpisodeImagePrompts(topic, parts, format, perPart, channel, List.of(), allowPaidApi);
+    }
+
+    @Override
+    public Prompts generateEpisodeImagePrompts(String topic, List<String> parts, String format, int perPart,
+                                               ChannelProfile channel, List<SeriesCharacterInfo> cast,
+                                               boolean allowPaidApi) {
+        var body = withChannel(Map.of("topic", topic, "parts", parts, "format", format, "perPart", perPart,
+                "allowPaidApi", allowPaidApi), channel);
+        if (cast != null && !cast.isEmpty()) body.put("characters", cast);
         return request("/agent/image-prompts", () -> restClient.post()
                 .uri("/agent/image-prompts")
-                .body(withChannel(Map.of("topic", topic, "parts", parts, "format", format, "perPart", perPart,
-                        "allowPaidApi", allowPaidApi), channel))
+                .body(body)
                 .retrieve()
                 .body(Prompts.class));
     }
 
     @Override
-    public Media generateTts(String text, String speakerWav, String outputDir, int index, String cachedFile) {
+    public Media generateTts(String text, String speakerWav, String engine, String outputDir, int index,
+                             String cachedFile) {
         return request("/agent/tts", () -> restClient.post()
                 .uri("/agent/tts")
-                .body(new TtsRequest(text, speakerWav, outputDir, index, cachedFile))
+                .body(new TtsRequest(text, speakerWav, engine, outputDir, index, cachedFile))
                 .retrieve()
                 .body(Media.class));
     }
 
     @Override
+    public Speech speakWithPauses(String text, String speakerWav, String engine, String outputDir, int index,
+                                  String cachedFile, List<Integer> pauses, double pauseSeconds) {
+        return request("/agent/tts", () -> restClient.post()
+                .uri("/agent/tts")
+                .body(new PausedTtsRequest(text, speakerWav, engine, outputDir, index, cachedFile, pauses,
+                        pauseSeconds))
+                .retrieve()
+                .body(Speech.class));
+    }
+
+    @Override
+    public CuePlan planCues(String topic, List<String> parts, String format, String sfxDir, ChannelProfile channel,
+                            boolean allowPaidApi) {
+        var body = new HashMap<String, Object>();
+        body.put("topic", topic);
+        body.put("parts", parts);
+        body.put("format", format);
+        body.put("sfxDir", sfxDir);
+        body.put("allowPaidApi", allowPaidApi);
+        return request("/agent/cues", () -> restClient.post()
+                .uri("/agent/cues")
+                .body(withChannel(body, channel))
+                .retrieve()
+                .body(CuePlan.class));
+    }
+
+    @Override
     public Media generateImage(String prompt, String outputDir, int index, String cachedFile, String format,
                                int slot, ChannelProfile channel) {
+        return generateSceneImage(prompt, outputDir, index, cachedFile, format, slot, channel, List.of());
+    }
+
+    @Override
+    public Media generateSceneImage(String prompt, String outputDir, int index, String cachedFile, String format,
+                                    int slot, ChannelProfile channel, List<CharacterReference> characters) {
         return request("/agent/image", () -> restClient.post()
                 .uri("/agent/image")
-                .body(new ImageRequest(prompt, outputDir, index, cachedFile, format, slot, channel))
+                .body(new ImageRequest(prompt, outputDir, index, cachedFile, format, slot, channel,
+                        characters == null ? List.of() : characters))
+                .retrieve()
+                .body(Media.class));
+    }
+
+    @Override
+    public Media characterImage(String name, String appearance, String outputFile, ChannelProfile channel) {
+        return request("/agent/character-image", () -> restClient.post()
+                .uri("/agent/character-image")
+                .body(new CharacterImageRequest(name, appearance, outputFile, channel))
+                .retrieve()
+                .body(Media.class));
+    }
+
+    @Override
+    public Speech speakAs(String text, String speakerWav, String engine, Map<String, String> voices, String outputDir,
+                          int index, String cachedFile, List<Integer> pauses, double pauseSeconds) {
+        return request("/agent/tts", () -> restClient.post()
+                .uri("/agent/tts")
+                .body(new VoicedTtsRequest(text, speakerWav, engine, voices, outputDir, index, cachedFile, pauses,
+                        pauseSeconds))
+                .retrieve()
+                .body(Speech.class));
+    }
+
+    @Override
+    public Media characterVoice(String voiceDescription, String outputFile) {
+        return request("/agent/character-voice", () -> restClient.post()
+                .uri("/agent/character-voice")
+                .body(new CharacterVoiceRequest(voiceDescription, outputFile))
                 .retrieve()
                 .body(Media.class));
     }
@@ -234,9 +326,17 @@ public class FastApiAgentAdapter implements AgentGateway {
                 .body(PackageCheck.class));
     }
 
-    private record TtsRequest(String text, String speakerWav, String outputDir, int index, String cachedFile) {}
+    private record VoicedTtsRequest(String text, String speakerWav, String engine, Map<String, String> voices,
+                                    String outputDir, int index, String cachedFile, List<Integer> pauses,
+                                    double pauseSeconds) {}
+    private record CharacterVoiceRequest(String voiceDescription, String outputFile) {}
+    private record CharacterImageRequest(String name, String appearance, String outputFile, ChannelProfile channel) {}
+    private record TtsRequest(String text, String speakerWav, String engine, String outputDir, int index,
+                              String cachedFile) {}
+    private record PausedTtsRequest(String text, String speakerWav, String engine, String outputDir, int index,
+                                    String cachedFile, List<Integer> pauses, double pauseSeconds) {}
     private record ImageRequest(String prompt, String outputDir, int index, String cachedFile, String format,
-                                int slot, ChannelProfile channel) {}
+                                int slot, ChannelProfile channel, List<CharacterReference> characters) {}
 
     // Map.of null kabul etmez; profil (testlerde) null olabilir
     private static Map<String, Object> withChannel(Map<String, Object> body, ChannelProfile channel) {
