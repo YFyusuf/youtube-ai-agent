@@ -140,6 +140,8 @@ public class ScriptPartService {
                 image.setSource(stock ? "STOCK" : "AI");
                 image.setPrompt(stock ? null : beat.prompt());
                 image.setQuery(stock ? beat.query() : null);
+                image.setMotion(beat.motion() == null ? null : beat.motion().toUpperCase(java.util.Locale.ROOT));
+                image.setSpeaker(beat.speaker());
                 image.setManualPrompt(false);
                 images.save(image);
             }

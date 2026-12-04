@@ -17,8 +17,9 @@ def candidate(lines=("YOUR MEMORY", "IS LYING"), accent=2, side="right",
 
 
 def three(**overrides):
-    texts = [("YOUR MEMORY", "IS LYING"), ("WHO SIGNED", "THIS?"), ("NOBODY", "CONSENTED")]
-    return [candidate(lines=t, **overrides) for t in texts]
+    # 3. aday minimal: yazısız
+    texts = [("YOUR MEMORY", "IS LYING", 2), ("WHO SIGNED", "THIS?", 2), (0,)]
+    return [candidate(lines=t[:-1], **{"accent": t[-1], **overrides}) for t in texts]
 
 
 def gradient_background(path: Path) -> Path:
@@ -40,9 +41,25 @@ class ValidationTest(unittest.TestCase):
                          "kelime olmalı", "yazı/harf istenmemeli"):
             self.assertIn(expected, errors)
 
+    def test_third_candidate_is_minimal(self):
+        self.assertIn("candidate 3 is MINIMAL", thumbnail.build_prompt("t", "Title", ["x"]))
+        c = three()
+        c[2] = candidate(lines=("WATCH",), accent=1)            # tek kelime de olur
+        self.assertEqual([], thumbnail.validate(c, "Title"))
+        c[2] = candidate(lines=("YOUR MEMORY", "IS LYING"))     # iki satır olmaz
+        self.assertTrue(any("MİNİMAL" in e for e in thumbnail.validate(c, "Title")))
+        # parse 3. adayı işaretler; yazısız sahne ortada, minimal stil ekli
+        raw = json.dumps({"candidates": three()})
+        parsed = thumbnail.parse(raw)
+        self.assertEqual([False, False, True], [x["minimal"] for x in parsed])
+        prompt = thumbnail.scene_prompt(parsed[2])
+        self.assertIn("single subject centered", prompt)
+        self.assertIn("minimalist composition", prompt)
+        self.assertNotIn("minimalist", thumbnail.scene_prompt(parsed[0]))
+
     def test_repeating_the_title_or_each_other_is_rejected(self):
         c = three()
-        c[2] = candidate(lines=("YOUR MEMORY", "IS LYING"))
+        c[1] = candidate(lines=("YOUR MEMORY", "IS LYING"))
         errors = " ".join(thumbnail.validate(c, "your memory is lying"))
         self.assertIn("başlığı tekrar", errors)
         self.assertIn("farklı olmalı", errors)
@@ -58,6 +75,15 @@ class ValidationTest(unittest.TestCase):
 
 
 class ComposeTest(unittest.TestCase):
+    def test_minimal_without_text_keeps_the_scene_untouched(self):
+        with TemporaryDirectory() as d:
+            bg = gradient_background(Path(d) / "bg.png")
+            out = thumbnail.compose(bg, [], 0, "right", None, Path(d) / "t.jpg")
+            with Image.open(out) as img:
+                self.assertEqual((1280, 720), img.size)
+                # Koyu geçiş yok: yazı tarafı (sağ) kararmaz, gradyan ortalaması (~127) kalır
+                self.assertGreater(ImageStat.Stat(img.crop((1180, 0, 1280, 720)).convert("L")).mean[0], 110)
+
     def test_text_fills_its_side_and_output_meets_youtube_limits(self):
         font = thumbnail.find_font(None)
         with TemporaryDirectory() as d:
@@ -89,7 +115,7 @@ class ComposeTest(unittest.TestCase):
             self.assertLess(ImageStat.Stat(gray.crop((1030, 240, 1080, 900))).extrema[0][1], 200)
 
     def test_vertical_rules_require_top_and_prompt_mentions_vertical(self):
-        top = [candidate(lines=(f"LINE {i}", "HERE?"), side="top") for i in range(3)]
+        top = [candidate(lines=(f"LINE {i}", "HERE?"), side="top") for i in range(2)] + [candidate(lines=(), accent=0, side="top")]
         self.assertEqual([], thumbnail.validate(top, "Title", vertical=True))
         self.assertTrue(any("side" in e for e in thumbnail.validate(three(), "Title", vertical=True)))
         self.assertTrue(any("side" in e for e in thumbnail.validate(top, "Title")))

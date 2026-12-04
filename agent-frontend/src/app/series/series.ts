@@ -4,11 +4,17 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { ChannelResponse, CharacterInput, ProjectService, SeriesCharacter, SeriesResponse } from '../services/project';
 
+// Sayı kutusu boşken null ya da '' verir: ikisi de "varsayılan" demek
+function shareOf(value: number | string | null): number | null {
+  return value === null || value === '' ? null : Number(value);
+}
+
 /** Düzenlenen dizi (kaydedilene kadar); karakterler kendi düzenleme kopyalarıyla. */
 interface SeriesDraft {
   series: SeriesResponse;
   name: string;
   premise: string;
+  dialogueShare: number | null;   // boş = varsayılan %35
   characters: CharacterDraft[];
   newCharacter: string;
   message: string | null;
@@ -71,7 +77,7 @@ export class SeriesPage implements OnInit {
   }
 
   private draftOf(series: SeriesResponse, message: string | null = null): SeriesDraft {
-    return { series, name: series.name, premise: series.premise ?? '',
+    return { series, name: series.name, premise: series.premise ?? '', dialogueShare: series.dialogueShare,
       characters: series.characters.map(c => this.characterDraft(c)), newCharacter: '', message, error: false };
   }
 
@@ -187,12 +193,15 @@ export class SeriesPage implements OnInit {
   }
 
   seriesDirty(d: SeriesDraft): boolean {
-    return d.name.trim() !== d.series.name || (d.premise.trim() || null) !== (d.series.premise ?? null);
+    return d.name.trim() !== d.series.name || (d.premise.trim() || null) !== (d.series.premise ?? null)
+      || shareOf(d.dialogueShare) !== d.series.dialogueShare;
   }
 
   saveSeries(d: SeriesDraft): void {
-    this.projectService.updateSeries(d.series.id, d.name.trim(), d.premise.trim() || null).subscribe({
+    this.projectService.updateSeries(d.series.id, d.name.trim(), d.premise.trim() || null,
+      shareOf(d.dialogueShare)).subscribe({
       next: s => this.replace(s.id, x => ({ ...x, series: s, name: s.name, premise: s.premise ?? '',
+        dialogueShare: s.dialogueShare,
         message: 'Kaydedildi.', error: false })),
       error: err => this.replace(d.series.id, x => ({ ...x, message: this.errorText(err), error: true })),
     });

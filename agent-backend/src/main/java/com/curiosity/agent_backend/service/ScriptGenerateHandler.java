@@ -40,7 +40,8 @@ class ScriptGenerateHandler implements PipelineStepHandler {
         if (owner == null) return null;
         var cast = characters.findBySeriesIdOrderByOrderIndexAscIdAsc(owner.getId()).stream()
                 .map(c -> new AgentGateway.SeriesCharacterInfo(c.getTag(), c.getName(), c.getPersonality())).toList();
-        return new AgentGateway.SeriesInfo(owner.getName(), owner.getPremise(), project.getEpisodeNumber(), cast);
+        return new AgentGateway.SeriesInfo(owner.getName(), owner.getPremise(), project.getEpisodeNumber(), cast,
+                owner.getDialogueShare());
     }
 
     @Override

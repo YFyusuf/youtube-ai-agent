@@ -61,6 +61,12 @@
         }
       </button>
     </div>
+
+    @if (mediaView(s.type); as view) {
+      <div class="section-title">Bu adımda üretilenler</div>
+      <app-part-list [projectId]="s.projectId" [version]="s.status + (s.finishedAt ?? '')"
+                     [series]="!!s.seriesId" [view]="view" (changed)="loadStep()" />
+    }
   }
 }
 

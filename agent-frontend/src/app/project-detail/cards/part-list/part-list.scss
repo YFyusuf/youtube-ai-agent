@@ -62,6 +62,26 @@
   border-radius: 5px;
   padding: 1px 6px;
 }
+.image-frame video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 7px; display: block; background: #121215; }
+.video-badge {
+  position: absolute;
+  bottom: 5px;
+  left: 5px;
+  background: rgba(0, 0, 0, 0.7);
+  color: var(--accent-soft-text);
+  font-size: 11px;
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+.veo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  .veo-select { max-width: 280px; }
+  .hint { margin: 0; }
+}
 .slot { left: 5px; }
 .manual { right: 5px; color: var(--accent-soft-text); &:empty { display: none; } }
 .tile-actions {
@@ -74,4 +94,13 @@
 .beat-text { color: var(--text-dim); font-size: 12px; font-style: italic; line-height: 1.4; min-height: 2.8em; }
 .source-select { padding: 6px 8px; font-size: 12px; background: var(--panel); }
 .credit { color: var(--text-muted); font-size: 11px; }
+.motion-tag {
+  align-self: flex-start;
+  font-size: 11px;
+  border-radius: 5px;
+  padding: 1px 6px;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.06);
+  &.speech { color: var(--accent-soft-text); }
+}
 .upload { cursor: pointer; &.disabled { opacity: 0.4; pointer-events: none; } }

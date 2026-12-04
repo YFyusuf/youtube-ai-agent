@@ -41,10 +41,20 @@ class ValidateTest(unittest.TestCase):
         self.assertTrue(any("[Pause]" in e for e in errors), errors)
         self.assertTrue(any("en az 4" in e for e in errors), errors)
         chatty = " ".join(f'[ELIAS]: "{"word " * 30}"' for _ in range(6)) + " Why?"
-        self.assertTrue(any("anlatım ağırlıklı" in e for e in dialogue.validate(chatty, TAGS, "LONG")))
+        self.assertTrue(any("en fazla %35" in e for e in dialogue.validate(chatty, TAGS, "LONG")))
         # Short'ta tek replik yeter; tırnaksız etiket bozuk biçimdir
         self.assertEqual([], dialogue.validate(episode(LINES[0]), TAGS, "SHORT"))
         self.assertTrue(dialogue.validate(episode("[ELIAS]: You shouldn't."), TAGS, "SHORT"))
+
+
+    def test_series_can_raise_the_dialogue_share(self):
+        # %50 konuşma: varsayılanda reddedilir, %60 sınırlı dizide geçer
+        half = episode(*LINES) + " " + " ".join(f'[ELIAS]: "{"word " * 20}"' for _ in range(4))
+        self.assertTrue(any("en fazla %35" in e for e in dialogue.validate(half, TAGS, "LONG")))
+        self.assertEqual([], dialogue.validate(half, TAGS, "LONG", dialogue.max_share(60)))
+        # Aralık dışı ya da boş değer varsayılana düşer
+        self.assertEqual(dialogue.MAX_DIALOGUE_SHARE, dialogue.max_share(None))
+        self.assertEqual(dialogue.MAX_DIALOGUE_SHARE, dialogue.max_share(95))
 
 
 class ScriptPipelineTest(unittest.TestCase):
@@ -61,6 +71,12 @@ class ScriptPipelineTest(unittest.TestCase):
         plain = main.script_prompt(main.ScriptRequest(topic="Dyatlov"))
         self.assertIn(main.NO_BRACKETS_RULE, plain)
         self.assertNotIn("DİZİ BÖLÜMÜ", plain)
+
+    def test_prompt_states_the_series_dialogue_share(self):
+        default = main.script_prompt(main.ScriptRequest(topic="x", series=self.SERIES))
+        self.assertIn("en fazla %35'i", default)
+        chatty = self.SERIES.model_copy(update={"dialogueShare": 65})
+        self.assertIn("en fazla %65'i", main.script_prompt(main.ScriptRequest(topic="x", series=chatty)))
 
     def test_validation_adds_dialogue_rules_only_for_series(self):
         script = episode()

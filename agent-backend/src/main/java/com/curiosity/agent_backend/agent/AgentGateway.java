@@ -15,7 +15,13 @@ public interface AgentGateway {
     }
     // Dizi bölümünün senaryo bilgisi (agent-python main.SeriesInfo)
     record SeriesCharacterInfo(String tag, String name, String personality) {}
-    record SeriesInfo(String name, String premise, Integer episode, List<SeriesCharacterInfo> characters) {}
+    // dialogueShare: konuşma payı sınırı, yüzde (null = agent varsayılanı)
+    record SeriesInfo(String name, String premise, Integer episode, List<SeriesCharacterInfo> characters,
+                      Integer dialogueShare) {
+        public SeriesInfo(String name, String premise, Integer episode, List<SeriesCharacterInfo> characters) {
+            this(name, premise, episode, characters, null);
+        }
+    }
     // Onaylı karakter görseli (agent-python main.CharacterReference)
     record CharacterReference(String tag, String name, String image) {}
     record Ping(String message) {}
@@ -44,7 +50,17 @@ public interface AgentGateway {
     // Kurguya giden gerilim anı: time (bölüm sesine göre sn), sound (tür), pause (sn; Short'ta 0)
     record RenderCue(double time, String sound, double pause) {}
     // Hızlı kesim: kodun böldüğü vuruş metni + modelin seçtiği görsel (source: ai | stock)
-    record Beat(String text, String source, String prompt, String query) {}
+    // motion: dizi sahnesinin klibi: speech (konuşma, karakter kartlarıyla) | ambient (ortam) | null (durağan)
+    // speaker: konuşma sahnesinde konuşanın etiketi (her replik ayrı sahne; diğerleri klipte susar)
+    record Beat(String text, String source, String prompt, String query, String motion, String speaker) {
+        public Beat(String text, String source, String prompt, String query) {
+            this(text, source, prompt, query, null, null);
+        }
+
+        public Beat(String text, String source, String prompt, String query, String motion) {
+            this(text, source, prompt, query, motion, null);
+        }
+    }
     record BeatPlan(List<List<Beat>> beats, Llm llm) {}
     // Pexels'ten indirilen gerçek fotoğraf (önbellekten geldiyse stockId/credit null)
     record StockImage(String file, String stockId, String credit) {}
@@ -64,24 +80,56 @@ public interface AgentGateway {
     // images: bölümün sesi boyunca sırayla gösterilecek görseller
     // beats: hızlı kesimde her görselin vuruş metni (görsellerle aynı sırada); yoksa null
     // cues: bölümün gerilim anları (yoksa boş)
-    record RenderPart(String audio, List<String> images, String text, List<String> beats, List<RenderCue> cues) {}
-    // editStyle: FAST ise görseller vuruşun ilk kelimesinde sert kesilir; aksi hâlde belgesel kurgusu
+    // videos: görsellerle aynı sırada Veo klipleri (klipsiz sahne null); hiç klip yoksa null
+    record RenderPart(String audio, List<String> images, String text, List<String> beats, List<RenderCue> cues,
+                      List<String> videos) {}
+    // editStyle: FAST ise görseller vuruşun ilk kelimesinde sert kesilir; SCENES (dizi bölümü) ise
+    // sahnesinin ilk kelimesinde kısa yumuşak geçişle gelir; aksi hâlde belgesel kurgusu
     record RenderJob(List<RenderPart> parts, String outputFile, String workDir, int width, int height,
                      String brandDir, String musicDir, long seed, String format, String editStyle,
                      String sfxDir,
                      String musicFile,   // kullanıcının seçtiği fon müziği (tam yol); null: müziksiz
-                     String cueSfxDir) {} // gerilim sesleri kütüphanesi (assets/library/sfx)
+                     String cueSfxDir,   // gerilim sesleri kütüphanesi (assets/library/sfx)
+                     String endCard,     // dizi bölümü sonu kartının yazısı; null: kart yok
+                     String fontsDir) {  // kart yazısının fontu (assets/fonts)
+        public RenderJob(List<RenderPart> parts, String outputFile, String workDir, int width, int height,
+                         String brandDir, String musicDir, long seed, String format, String editStyle,
+                         String sfxDir, String musicFile, String cueSfxDir) {
+            this(parts, outputFile, workDir, width, height, brandDir, musicDir, seed, format, editStyle, sfxDir,
+                    musicFile, cueSfxDir, null, null);
+        }
+    }
     record Rendered(String file, double durationSeconds, int scenes, int renderedScenes,
                     String encoder, String music, boolean outro, int captions,
                     String captionTiming, // altyazı zamanı: whisper | kısmen whisper | tahmini
                     String captionDevice, // Whisper nerede çalıştı: cuda | cpu
                     String beatTiming, // hızlı kesim: whisper | kısmen whisper | tahmini | eşit; değilse null
                     int sfx,           // eklenen ses efekti sayısı (geçiş whoosh'ları + açılış vuruşu)
-                    int cues) {}       // kurguya giren gerilim anı sayısı
+                    int cues,          // kurguya giren gerilim anı sayısı
+                    int videoClips,    // görsel yerine oynayan Veo klibi sayısı
+                    String endCard,    // eklenen kapanış kartının yazısı; yoksa null
+                    String endCardSound) { // kartın altındaki ses (kütüphane boşsa null)
+        public Rendered(String file, double durationSeconds, int scenes, int renderedScenes, String encoder,
+                        String music, boolean outro, int captions, String captionTiming, String captionDevice,
+                        String beatTiming, int sfx, int cues) {
+            this(file, durationSeconds, scenes, renderedScenes, encoder, music, outro, captions, captionTiming,
+                    captionDevice, beatTiming, sfx, cues, 0, null, null);
+        }
+    }
+    // Veo modeli: fiyat saniye başına (tahmini), clip4s 4 sn'lik klibin tahmini maliyeti
+    record VeoModel(String key, String label, double perSecond, double clip4s) {}
+    // characterClip: karakterli sahnenin sabit modeli/süresi/tahmini maliyeti (Veo referanslı çekim)
+    record CharacterClip(String model, int seconds, double cost) {}
+    record VeoModels(String defaultModel, List<VeoModel> models, CharacterClip characterClip) {}
+    record SceneVideo(String file, String model, int seconds, double estimatedCost) {}
 
     Ping ping();
     // Bölüm metinlerini vuruşlara böler, her vuruşa görsel türü + komut/sorgu
     BeatPlan planBeats(String topic, List<String> parts, ChannelProfile channel, boolean allowPaidApi);
+    // Dizi bölümü: kod metni sahnelere böler (her replik ayrı sahne, görselinde konuşan karakter),
+    // model her sahneye görsel komutu yazar. Cevap vuruş planıyla aynı biçimde (source hep "ai")
+    BeatPlan planScenes(String topic, List<String> parts, String format, ChannelProfile channel,
+                        List<SeriesCharacterInfo> characters, boolean allowPaidApi);
     // Sorguya uygun, bu videoda kullanılmamış (exclude) dikey fotoğraf -> part-{index}-{slot}.jpg
     StockImage stockImage(String query, String outputDir, int index, int slot, List<String> exclude, String cachedFile);
     // Kanal profilinin varsayılan metinleri (Curiosity); Ayarlar ekranında gösterilir
@@ -113,9 +161,6 @@ public interface AgentGateway {
     // Gerilim anlarını planla (kütüphane boşsa model çağrılmaz, boş döner)
     CuePlan planCues(String topic, List<String> parts, String format, String sfxDir, ChannelProfile channel,
                      boolean allowPaidApi);
-    // Dizi bölümü: komutlarda karakter [ETİKET] ile yazılır (cast: dizinin karakterleri)
-    Prompts generateEpisodeImagePrompts(String topic, List<String> parts, String format, int perPart,
-                                        ChannelProfile channel, List<SeriesCharacterInfo> cast, boolean allowPaidApi);
     // Dizi sahnesi: komutta [ETİKET] varsa onaylı karakter görselleri referans (Seedream), yoksa Flux
     Media generateSceneImage(String prompt, String outputDir, int index, String cachedFile, String format, int slot,
                              ChannelProfile channel, List<CharacterReference> characters);
@@ -127,6 +172,12 @@ public interface AgentGateway {
     // Dizi karakterinin ses örneği: ses tarifinden (Qwen VoiceDesign); outputFile .wav
     Media characterVoice(String voiceDescription, String outputFile);
     Rendered render(RenderJob job);
+    // Sahne klibi (Veo, sessiz). references boşsa görselden (model seçilir, seconds: sahnenin tahmini süresi);
+    // doluysa karakterli sahne: onaylı kartlar referans, metinden çekilir (Fast, 8 sn); speakers konuşanlar
+    SceneVideo sceneVideo(String image, String prompt, String outputFile, String model, String format, Double seconds,
+                          List<SeriesCharacterInfo> characters, List<CharacterReference> references,
+                          List<String> speakers);
+    VeoModels veoModels();
     PackageCheck inspectPackage(String video, String thumbnail, int width, int height, String format);
     Thumbnails generateThumbnails(String topic, String title, List<String> parts, String outputDir,
                                   String fontsDir, String format, ChannelProfile channel, boolean allowPaidApi);

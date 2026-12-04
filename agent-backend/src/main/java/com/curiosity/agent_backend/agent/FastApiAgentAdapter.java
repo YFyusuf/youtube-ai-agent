@@ -24,16 +24,18 @@ public class FastApiAgentAdapter implements AgentGateway {
     private static final Logger log = LoggerFactory.getLogger(FastApiAgentAdapter.class);
     // Dil modeli zincirini kullanan uçlar
     private static final Set<String> LLM_OPERATIONS =
-            Set.of("/agent/script", "/agent/short-ideas", "/agent/beats", "/agent/review", "/agent/image-prompts", "/agent/metadata", "/agent/thumbnail");
+            Set.of("/agent/script", "/agent/short-ideas", "/agent/beats", "/agent/scenes", "/agent/review", "/agent/image-prompts", "/agent/metadata", "/agent/thumbnail");
     // 422 ile dönen sebebi kullanıcıya iletilen uçlar (eksik dosya, fal.ai hatası vb.)
     private static final Map<String, String> REJECTION_PREFIX = Map.ofEntries(
             Map.entry("/agent/render", "Video kurgulanamadı: "),
+            Map.entry("/agent/scene-video", "Klip üretilemedi: "),
             Map.entry("/agent/image", "Görsel üretilemedi: "),
             Map.entry("/agent/character-image", "Karakter görseli üretilemedi: "),
             Map.entry("/agent/character-voice", "Karakter sesi üretilemedi: "),
             Map.entry("/agent/tts", "Seslendirme yapılamadı: "),
             Map.entry("/agent/stock-image", "Gerçek fotoğraf alınamadı: "),
             Map.entry("/agent/beats", "Vuruş planı üretilemedi: "),
+            Map.entry("/agent/scenes", "Sahne planı üretilemedi: "),
             Map.entry("/agent/cues", "Gerilim anları planlanamadı: "),
             Map.entry("/agent/short-ideas", "Short fikri üretilemedi: "),
             Map.entry("/agent/thumbnail", "Kapak üretilemedi: "),
@@ -77,6 +79,17 @@ public class FastApiAgentAdapter implements AgentGateway {
         return request("/agent/beats", () -> restClient.post()
                 .uri("/agent/beats")
                 .body(withChannel(Map.of("topic", topic, "parts", parts, "allowPaidApi", allowPaidApi), channel))
+                .retrieve()
+                .body(BeatPlan.class));
+    }
+
+    @Override
+    public BeatPlan planScenes(String topic, List<String> parts, String format, ChannelProfile channel,
+                               List<SeriesCharacterInfo> characters, boolean allowPaidApi) {
+        return request("/agent/scenes", () -> restClient.post()
+                .uri("/agent/scenes")
+                .body(withChannel(Map.of("topic", topic, "parts", parts, "format", format,
+                        "characters", characters, "allowPaidApi", allowPaidApi), channel))
                 .retrieve()
                 .body(BeatPlan.class));
     }
@@ -180,10 +193,10 @@ public class FastApiAgentAdapter implements AgentGateway {
         return generateEpisodeImagePrompts(topic, parts, format, perPart, channel, List.of(), allowPaidApi);
     }
 
-    @Override
-    public Prompts generateEpisodeImagePrompts(String topic, List<String> parts, String format, int perPart,
-                                               ChannelProfile channel, List<SeriesCharacterInfo> cast,
-                                               boolean allowPaidApi) {
+    // Dizi bölümü artık sahne planından (/agent/scenes) geçer; bu yol dizi dışı projelerde cast'siz kullanılır
+    private Prompts generateEpisodeImagePrompts(String topic, List<String> parts, String format, int perPart,
+                                                ChannelProfile channel, List<SeriesCharacterInfo> cast,
+                                                boolean allowPaidApi) {
         var body = withChannel(Map.of("topic", topic, "parts", parts, "format", format, "perPart", perPart,
                 "allowPaidApi", allowPaidApi), channel);
         if (cast != null && !cast.isEmpty()) body.put("characters", cast);
@@ -278,6 +291,32 @@ public class FastApiAgentAdapter implements AgentGateway {
     }
 
     @Override
+    public SceneVideo sceneVideo(String image, String prompt, String outputFile, String model, String format,
+                                 Double seconds, List<SeriesCharacterInfo> characters,
+                                 List<CharacterReference> references, List<String> speakers) {
+        // Veo birkaç dakika sürebilir: uzun zaman aşımlı istemci
+        return request("/agent/scene-video", () -> renderClient.post()
+                .uri("/agent/scene-video")
+                .body(new SceneVideoRequest(image, prompt, outputFile, model, format, seconds,
+                        characters == null ? List.of() : characters, references == null ? List.of() : references,
+                        speakers == null ? List.of() : speakers))
+                .retrieve()
+                .body(SceneVideo.class));
+    }
+
+    private record VeoModelsBody(@com.fasterxml.jackson.annotation.JsonProperty("default") String defaultModel,
+                                 List<VeoModel> models, CharacterClip characterClip) {}
+
+    @Override
+    public VeoModels veoModels() {
+        var body = request("/agent/veo-models", () -> restClient.get()
+                .uri("/agent/veo-models")
+                .retrieve()
+                .body(VeoModelsBody.class));
+        return new VeoModels(body.defaultModel(), body.models(), body.characterClip());
+    }
+
+    @Override
     public Rendered render(RenderJob job) {
         return request("/agent/render", () -> renderClient.post()
                 .uri("/agent/render")
@@ -329,6 +368,9 @@ public class FastApiAgentAdapter implements AgentGateway {
     private record VoicedTtsRequest(String text, String speakerWav, String engine, Map<String, String> voices,
                                     String outputDir, int index, String cachedFile, List<Integer> pauses,
                                     double pauseSeconds) {}
+    private record SceneVideoRequest(String image, String prompt, String outputFile, String model, String format,
+                                     Double seconds, List<SeriesCharacterInfo> characters,
+                                     List<CharacterReference> references, List<String> speakers) {}
     private record CharacterVoiceRequest(String voiceDescription, String outputFile) {}
     private record CharacterImageRequest(String name, String appearance, String outputFile, ChannelProfile channel) {}
     private record TtsRequest(String text, String speakerWav, String engine, String outputDir, int index,

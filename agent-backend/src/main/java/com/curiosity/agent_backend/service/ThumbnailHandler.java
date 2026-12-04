@@ -40,8 +40,12 @@ class ThumbnailHandler implements PipelineStepHandler {
 
         thumbnails.store(project.getId(), result.candidates().stream().map(AgentGateway.ThumbnailCandidate::file).toList());
         var lines = new StringBuilder();
-        for (int i = 0; i < result.candidates().size(); i++)
-            lines.append(i + 1).append(". ").append(String.join(" / ", result.candidates().get(i).lines())).append('\n');
+        for (int i = 0; i < result.candidates().size(); i++) {
+            var text = result.candidates().get(i).lines();
+            // 3. aday minimal: yazısız olabilir
+            lines.append(i + 1).append(". ").append(text == null || text.isEmpty() ? "(yazısız, minimal)"
+                    : String.join(" / ", text)).append('\n');
+        }
         return Result.done(result.candidates().size() + " kapak adayı hazır (font: " + result.font() + "). "
                 + "İlki seçili; değiştirmek için adım kartında başka bir kapağa tıkla.\n" + lines.toString().strip()
                 + LlmUsageText.line(result.llm()));

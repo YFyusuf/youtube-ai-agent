@@ -28,6 +28,10 @@ public class Series {
     @Column(columnDefinition = "TEXT")
     private String premise;
 
+    // Senaryoda konuşmaların en fazla yüzdesi (null = agent varsayılanı %35). Konuşma ağırlıklı
+    // sezonlar (ör. finali baştan sona diyalog olan dizi) yükseltir.
+    private Integer dialogueShare;
+
     private Instant createdAt;
 
     @PrePersist

@@ -63,6 +63,45 @@ class RenderHandlerTest {
         assertNull(longJob.parts().getFirst().beats());
     }
 
+    @Test void seriesEpisodeIsCutOnItsScenesNeverFastEvenOnAFastChannel() {
+        var episode = project(VideoFormat.SHORT, "FAST");
+        episode.setSeriesId(5L);
+        assertFalse(RenderHandler.isFastEdit(episode));
+        var job = render(episode, image("a.jpg", "Rain fell."), image("b.jpg", "\"Then go.\""));
+        assertEquals("SCENES", job.editStyle());
+        assertEquals(List.of("Rain fell.", "\"Then go.\""), job.parts().getFirst().beats());
+        // Uzun dizi bölümü de sahne kurgusuyla
+        var longEpisode = project(VideoFormat.LONG, null);
+        longEpisode.setSeriesId(5L);
+        assertEquals("SCENES", render(longEpisode, image("a.jpg", "Rain fell.")).editStyle());
+    }
+
+    @Test void sceneClipsGoToTheRenderInImageOrder() {
+        var episode = project(VideoFormat.SHORT, null);
+        episode.setSeriesId(5L);
+        var still = image("a.jpg", "Rain fell.");
+        var moving = image("b.jpg", "\"Then go.\"");
+        moving.setVideoFile("b-veo.mp4");
+        assertEquals(java.util.Arrays.asList(null, "b-veo.mp4"), render(episode, still, moving).parts().getFirst().videos());
+        // Klip yoksa alan hiç gitmez (kurgu eskisi gibi)
+        assertNull(render(episode, image("c.jpg", "Rain fell.")).parts().getFirst().videos());
+    }
+
+    @Test void onlySeriesEpisodesEndWithTheToBeContinuedCard() {
+        when(paths.fontsDir()).thenReturn("C:/studio/assets/fonts");
+        var episode = project(VideoFormat.SHORT, null);
+        episode.setSeriesId(5L);
+        var job = render(episode, image("a.jpg", "Rain fell."));
+        assertEquals("TO BE CONTINUED...", job.endCard());
+        assertEquals("C:/studio/assets/fonts", job.fontsDir());
+        assertNull(render(project(VideoFormat.SHORT, null), image("a.jpg", "Rain fell.")).endCard());
+
+        when(agent.render(any())).thenReturn(new AgentGateway.Rendered("v.mp4", 12.0, 1, 1, "libx264", null, false,
+                3, "whisper", "cuda", "whisper", 0, 0, 0, "TO BE CONTINUED...", "impact-01.mp3"));
+        var log = handler.execute(episode, PipelineStepHandler.RunOptions.DEFAULT).log();
+        assertTrue(log.contains("Kapanış kartı: TO BE CONTINUED... (impact-01.mp3)"), log);
+    }
+
     @Test void missingBeatTextFallsBackToEqualSplit() {
         var job = render(project(VideoFormat.SHORT, "FAST"), image("a.jpg", "One two three."), image("b.jpg", " "));
         assertEquals("FAST", job.editStyle());

@@ -39,7 +39,11 @@
     }
   }
 
-  <label class="field-label">Video konusu</label>
+  <label class="field-label">{{ seriesId() ? 'Bu bölümde ne oluyor?' : 'Video konusu' }}</label>
+  @if (seriesId()) {
+    <p class="mode-empty">Bölümün olayını yaz (ne deniyor, nasıl bitiyor, hangi ipucu ekiliyor); sezonun
+      tamamı dizinin özetinden gelir.</p>
+  }
   <input
     type="text"
     class="topic-input"

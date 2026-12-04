@@ -126,6 +126,7 @@ public class ArchiveService {
                 image.put("index", i.getOrderIndex());
                 image.put("prompt", i.getPrompt());
                 image.put("file", fileName(i.getFile()));
+                if (i.getVideoFile() != null) image.put("video", fileName(i.getVideoFile()));
                 return image;
             }).toList());
             return item;
@@ -147,7 +148,13 @@ public class ArchiveService {
         var all = parts.findByProjectIdOrderByOrderIndexAsc(projectId);
         for (var part : all) part.setAudioFile(moveUnder(part.getAudioFile(), local, target));
         for (var list : partService.imagesByPart(all).values())
-            for (var image : list) image.setFile(moveUnder(image.getFile(), local, target));
+            for (var image : list) {
+                var video = moveUnder(image.getVideoFile(), local, target);
+                var model = image.getVideoModel();
+                image.setFile(moveUnder(image.getFile(), local, target));   // klibi düşürür: geri yazılır
+                image.setVideoFile(video);
+                image.setVideoModel(model);
+            }
         var thumbs = ThumbnailService.files(project).stream().map(f -> moveUnder(f, local, target)).toList();
         if (!thumbs.isEmpty()) project.setThumbnailFiles(String.join("\n", thumbs));
     }

@@ -45,6 +45,11 @@
         <textarea class="part-editor" rows="4" [(ngModel)]="d.premise"
                   placeholder="A coastal town where people wake up missing one memory each night..."></textarea>
       </label>
+      <label>
+        <span class="part-label">Konuşma payı (%) <span class="field-hint">— senaryoda konuşmaların en fazla oranı; boş = %35 (anlatım ağırlıklı), diyalog ağırlıklı dizi için 60-70</span></span>
+        <input class="part-editor share" type="number" min="10" max="90" step="5" placeholder="35"
+               [(ngModel)]="d.dialogueShare" />
+      </label>
       <div class="card-actions">
         <button class="btn-secondary danger" (click)="deleteSeries(d)" [disabled]="d.series.episodeCount > 0"
                 [title]="d.series.episodeCount > 0 ? 'Bölümü olan dizi silinemez' : 'Diziyi sil'">

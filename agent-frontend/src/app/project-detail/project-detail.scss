@@ -17,6 +17,23 @@ h1 { font-size: 22px; font-weight: 500; margin: 0; color: var(--text); }
 .archived { color: var(--green); }
 .source-link { color: var(--accent-soft-text); text-decoration: none; &:hover { text-decoration: underline; } }
 .angle { max-width: 720px; line-height: 1.45; }
+.delete-btn {
+  margin-left: auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  color: #e5757a;
+  border: 1px solid rgba(229, 117, 122, 0.4);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  &:hover:not(:disabled) { background: rgba(229, 117, 122, 0.1); }
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
+}
+.step-error { margin: 8px 0 0 40px; }
 
 .status { color: var(--text-muted); }
 .status.error { color: #e0736d; }

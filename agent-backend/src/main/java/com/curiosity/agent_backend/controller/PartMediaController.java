@@ -34,6 +34,11 @@ public class PartMediaController {
         return serve(media.imageFile(imageId));
     }
 
+    @GetMapping("/part-images/{imageId}/video")
+    public ResponseEntity<Resource> video(@PathVariable Long imageId) {
+        return serve(media.videoFile(imageId));
+    }
+
     private static ResponseEntity<Resource> serve(Optional<Path> file) {
         if (file.isEmpty()) return ResponseEntity.notFound().build();
         var resource = new FileSystemResource(file.get());

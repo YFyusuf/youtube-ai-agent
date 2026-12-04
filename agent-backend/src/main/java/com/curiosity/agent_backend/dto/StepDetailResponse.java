@@ -16,7 +16,8 @@ public record StepDetailResponse(
         Instant finishedAt,
         Long projectId,
         String projectTopic,
-        String rawScript
+        String rawScript,
+        Long seriesId          // dizi bölümüyse dizi (adım ekranında sahne klipleri)
 ) {
     public static StepDetailResponse from(PipelineStep step) {
         var project = step.getProject();
@@ -30,7 +31,8 @@ public record StepDetailResponse(
                 step.getFinishedAt(),
                 project.getId(),
                 project.getTopic(),
-                project.getRawScript()
+                project.getRawScript(),
+                project.getSeriesId()
         );
     }
 }

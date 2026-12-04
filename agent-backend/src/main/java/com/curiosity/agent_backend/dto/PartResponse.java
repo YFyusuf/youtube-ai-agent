@@ -15,11 +15,13 @@ public record PartResponse(
 ) {
     // beatText/source/query/credit: hızlı kesim vuruşu (belgesel düzende boş; source null = AI)
     public record Image(Long id, int orderIndex, String prompt, boolean manualPrompt, String file,
-                        String beatText, String source, String query, String credit) {
+                        String beatText, String source, String query, String credit,
+                        boolean hasVideo, String videoModel, String motion) {
         public static Image from(PartImage image) {
             return new Image(image.getId(), image.getOrderIndex(), image.getPrompt(),
                     Boolean.TRUE.equals(image.getManualPrompt()), image.getFile(), image.getBeatText(),
-                    image.getSource() == null ? "AI" : image.getSource(), image.getQuery(), image.getCredit());
+                    image.getSource() == null ? "AI" : image.getSource(), image.getQuery(), image.getCredit(),
+                    image.getVideoFile() != null, image.getVideoModel(), image.getMotion());
         }
     }
 

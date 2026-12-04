@@ -62,7 +62,8 @@ export class VideoCreate implements OnInit {
     this.projectService.getChannels().subscribe({
       next: (list) => {
         this.channels.set(list);
-        const last = localStorage.getItem(LAST_MODE);
+        let last: string | null = null;
+        try { last = localStorage.getItem(LAST_MODE); } catch { /* yoksa ilk kart */ }
         const cards = this.cards();
         this.selected.set(cards.some(c => c.key === last) ? last : cards[0]?.key ?? null);
         this.pickDefaultSeries();
@@ -77,14 +78,13 @@ export class VideoCreate implements OnInit {
 
   select(card: ModeCard): void {
     this.selected.set(card.key);
-    localStorage.setItem(LAST_MODE, card.key);
+    try { localStorage.setItem(LAST_MODE, card.key); } catch { /* hatırlanmazsa sorun değil */ }
     this.pickDefaultSeries();
   }
 
-  // Dizi bölümünde kanalın ilk dizisi önerilir; Short varsayılan olarak diziye bağlanmaz
+  // Dizi kanalında (uzun ya da dikey bölüm) kanalın ilk dizisi önerilir; "Diziye bağlı değil" elle seçilir
   private pickDefaultSeries(): void {
-    const card = this.selectedCard();
-    this.seriesId.set(this.isSeriesChannel() && card?.format === 'LONG' ? this.channelSeries()[0]?.id ?? null : null);
+    this.seriesId.set(this.isSeriesChannel() ? this.channelSeries()[0]?.id ?? null : null);
   }
 
   nextEpisode(): number | null {
@@ -109,7 +109,8 @@ export class VideoCreate implements OnInit {
         this.router.navigate(['/projects', project.id]);
       },
       error: (err) => {
-        this.error.set('Proje oluşturulamadı. Backend çalışıyor mu?');
+        // Backend sebebi yazdıysa onu göster; yoksa (bağlantı yok) genel mesaj
+        this.error.set(err?.error?.message ?? 'Proje oluşturulamadı. Backend çalışıyor mu?');
         this.submitting.set(false);
         console.error(err);
       }

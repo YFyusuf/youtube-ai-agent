@@ -43,6 +43,11 @@ public class OutputPaths {
         return projectDirectory(project) + "/" + category;
     }
 
+    /** Tüm projelerin kökü (çalışma alanı/projects); silme bunun dışına çıkmaz. */
+    public String projectsRoot() {
+        return base + "/projects";
+    }
+
     /** Projenin kök klasörü (arayüzde gösterim için de kullanılır). */
     public String projectDirectory(VideoProject project) {
         if (project.getChannel() == null || project.getFormat() == null || project.getCreatedAt() == null)

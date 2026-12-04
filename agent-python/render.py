@@ -40,6 +40,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from PIL import Image, ImageDraw
+
 import captions
 import cues as cue_library
 import dialogue
@@ -56,6 +58,13 @@ SHORT_TAIL = 0.4            # Short: son kelimeden sonra kısa nefes, sonra kesm
 MOTION_AMOUNT = 0.12        # hareketin şiddeti (en fazla %12 zoom)
 FAST_MOTION_AMOUNT = 0.16   # hızlı kesim: 2-3 sn'lik sahnede hareket fark edilsin
 MIN_BEAT = 0.4              # hızlı kesimde bir görselin ekranda kalacağı en kısa süre (sn)
+# Dizi bölümü (scenes=True): görsel sahnesinin ilk kelimesinde gelir, kısa yumuşak geçişle
+SCENE_FADE = 0.3
+SCENE_MIN = 0.8             # kısa replik ('Go.') bile en az bu kadar ekranda kalsın
+# Dizi bölümü sonu: kararmış ekranda beyaz yazı ("TO BE CONTINUED..."), altında kütüphaneden darbe sesi
+END_CARD_SECONDS = 2.2
+END_CARD_SOUNDS = ("impact", "drone", "heartbeat")   # ilk bulunan tür kullanılır
+END_CARD_MOTION = 0.04      # yazıya çok yavaş yaklaşma
 GROUP_SIZE = 12             # tek ffmpeg çağrısında birleştirilen sahne sayısı
 MUSIC_VOLUME = 0.22         # fon müziği taban seviyesi (ducking öncesi; müzik önce referansa çekilir)
 LIMIT = 0.84                # son sınırlayıcı tavanı (~ -1,5 dBFS): hiçbir an bunu geçemez
@@ -103,6 +112,7 @@ class Scene:
     duration: float     # sahnenin ekranda görünmesi gereken süre (ses süresi)
     motion: str
     amount: float = MOTION_AMOUNT
+    video: Path | None = None   # Veo klibi varsa görsel yerine oynar (sessiz; kısaysa son kare bekler)
 
 
 def run(cmd: list, cwd: Path | None = None) -> None:
@@ -155,17 +165,19 @@ def encode_args(codec: str, final: bool = False) -> list[str]:
 
 
 def plan_scenes(images: list[Path], durations: list[float], seed: int,
-                amount: float = MOTION_AMOUNT) -> list[Scene]:
-    """Her görsele bir hareket ata; art arda iki sahne aynı hareketi almaz."""
+                amount: float = MOTION_AMOUNT, videos: list[Path | None] | None = None) -> list[Scene]:
+    """Her görsele bir hareket ata; art arda iki sahne aynı hareketi almaz. videos: görselle aynı sırada klip."""
     scenes = []
     for i, (image, duration) in enumerate(zip(images, durations)):
         motion = MOTION_ORDER[(seed + i) % len(MOTION_ORDER)]
-        scenes.append(Scene(image, duration, motion, amount))
+        video = videos[i] if videos and i < len(videos) else None
+        scenes.append(Scene(image, duration, motion, amount, video))
     return scenes
 
 
 def beat_durations(beats: list[str], text: str, duration: float,
-                   times: list[tuple[float, float]] | None) -> tuple[list[float], str] | None:
+                   times: list[tuple[float, float]] | None,
+                   min_len: float = MIN_BEAT) -> tuple[list[float], str] | None:
     """Hızlı kesim: her vuruşun görseli, vuruşun ilk kelimesi söylendiği an başlar.
     times: part metninin kelime zamanları (part başına göre, Whisper); None ise harf sayısıyla tahmin.
     Döner: (vuruş süreleri, "whisper" | "tahmini"); vuruşlar metni birebir kapsamıyorsa None."""
@@ -173,7 +185,7 @@ def beat_durations(beats: list[str], text: str, duration: float,
     if not beats or [w for b in beats for w in b.split()] != words:
         return None             # metin vuruş planından sonra düzenlenmiş: eşleştirilemez
     n = len(beats)
-    if duration < n * MIN_BEAT:
+    if duration < n * min_len:
         return None
     first_word, k = [], 0
     for b in beats:
@@ -189,11 +201,11 @@ def beat_durations(beats: list[str], text: str, duration: float,
             acc += w
         cuts, mode = [position[i] for i in first_word], "tahmini"
     cuts[0] = 0.0               # ilk görsel videonun ilk karesinde
-    # Her görsel en az MIN_BEAT kalsın: önce ileri (sıra bozulmasın), sonra geri (sona yer kalsın)
+    # Her görsel en az min_len kalsın: önce ileri (sıra bozulmasın), sonra geri (sona yer kalsın)
     for i in range(1, n):
-        cuts[i] = max(cuts[i], cuts[i - 1] + MIN_BEAT)
+        cuts[i] = max(cuts[i], cuts[i - 1] + min_len)
     for i in range(n - 1, 0, -1):
-        limit = cuts[i + 1] - MIN_BEAT if i + 1 < n else duration - MIN_BEAT
+        limit = cuts[i + 1] - min_len if i + 1 < n else duration - min_len
         cuts[i] = min(cuts[i], limit)
     bounds = cuts + [duration]
     return [bounds[i + 1] - bounds[i] for i in range(n)], mode
@@ -216,6 +228,14 @@ def motion_filter(scene: Scene, frames: int, w: int, h: int) -> str:
 def render_clip(scene: Scene, length: float, out: Path, w: int, h: int, codec: str) -> None:
     frames = max(1, round(length * FPS))
     tmp = out.with_suffix(".tmp.mp4")
+    if scene.video is not None:
+        # Klip kadraja oturtulur; sahneden uzunsa kesilir, kısaysa son karesi bekletilir. Ses alınmaz.
+        run([tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y", "-i", scene.video,
+             "-vf", (f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={FPS},"
+                     f"tpad=stop_mode=clone:stop_duration={length:.3f},format=yuv420p"),
+             "-frames:v", frames, "-r", FPS, "-an", *encode_args(codec), "-video_track_timescale", "90000", tmp])
+        os.replace(tmp, out)
+        return
     run([tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y",
          "-loop", "1", "-framerate", FPS, "-i", scene.image,
          "-vf", motion_filter(scene, frames, w, h), "-frames:v", frames, "-r", FPS, "-an",
@@ -227,6 +247,9 @@ def clip_key(scene: Scene, length: float, w: int, h: int, codec: str) -> str:
     st = scene.image.stat()
     data = dict(v=VERSION, img=str(scene.image.resolve()), size=st.st_size, mtime=st.st_mtime_ns,
                 len=round(length, 4), motion=scene.motion, w=w, h=h, codec=codec, amount=scene.amount)
+    if scene.video is not None:
+        vs = scene.video.stat()
+        data.update(video=str(scene.video.resolve()), vsize=vs.st_size, vmtime=vs.st_mtime_ns)
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:20]
 
 
@@ -344,6 +367,37 @@ def plan_cues(parts: list[dict], voice_durations: list[float], cue_dir: Path | N
     return events
 
 
+def make_end_card(text: str, width: int, height: int, work_dir: Path, fonts_dir: Path | None) -> Path:
+    """Siyah zeminde ortalı beyaz yazı. Ad metne/boyuta/fonta göre: aynıysa yeniden yazılmaz (klip önbelleği tutar)."""
+    import thumbnail   # Pillow font yardımcıları orada (font bulma, sığdırma)
+    font_path = thumbnail.find_font(fonts_dir)
+    key = hashlib.sha256(f"{text}|{width}x{height}|{font_path}".encode()).hexdigest()[:12]
+    work_dir.mkdir(parents=True, exist_ok=True)
+    out = work_dir / f"end-card-{key}.png"
+    if out.is_file():
+        return out
+    image = Image.new("RGB", (width, height), (0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    size = min(thumbnail.fit_size([text], font_path, int(width * 0.8), int(height * 0.2)), int(height * 0.06))
+    font = thumbnail._font(font_path, size)
+    left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+    draw.text(((width - (right - left)) / 2 - left, (height - (bottom - top)) / 2 - top), text,
+              font=font, fill=(235, 235, 235))
+    tmp = out.with_suffix(".tmp.png")
+    image.save(tmp, "PNG")
+    os.replace(tmp, out)
+    return out
+
+
+def end_card_sound(cue_dir: Path | None, seed: int) -> Path | None:
+    sounds = cue_library.library_sounds(cue_dir)
+    for kind in END_CARD_SOUNDS:
+        path = cue_library.pick_sound(kind, sounds, seed)
+        if path is not None:
+            return path
+    return None
+
+
 def build_audio(voice_files: list[Path], tail: float, total: float, music: Path | None,
                 out: Path, sfx: list[tuple[float, Path, float]] | None = None,
                 levels: loudness.Cache | None = None) -> None:
@@ -399,15 +453,20 @@ def render_video(parts: list[dict], output: Path, work_dir: Path, width: int, he
                  brand_dir: Path | None = None, music_dir: Path | None = None, seed: int = 0,
                  workers: int = 4, short: bool = False, fast: bool = False,
                  sfx_dir: Path | None = None, music_file: Path | None = None,
-                 cue_dir: Path | None = None) -> dict:
+                 cue_dir: Path | None = None, scenes: bool = False, end_card: str | None = None,
+                 fonts_dir: Path | None = None) -> dict:
     """parts: [{"audio": yol, "images": [yol, ...], "text": anlatım, "beats": [vuruş metni, ...]}, ...]
     sırayla (eski tek görselli kayıtlar için "image": yol da kabul edilir). Sonucu output'a yazar.
     short=True: Shorts/Reels kurgusu (açılış/outro/kararış yok, altyazı var).
-    fast=True (sadece short ile): görseller vuruş başında sert kesilir (beats uymazsa eşit bölünür)."""
+    fast=True (sadece short ile): görseller vuruş başında sert kesilir (beats uymazsa eşit bölünür).
+    scenes=True (dizi bölümü, her format): görsel sahnesinin ilk kelimesinde kısa yumuşak geçişle gelir;
+    replik sahnesinde konuşan ekrandadır (beats = sahne metinleri; uymazsa eşit bölünür).
+    end_card: doluysa en sona END_CARD_SECONDS'lik kapanış kartı (siyah zemin, beyaz yazı, darbe sesi)."""
     fast = fast and short
+    scene_cut = scenes and not fast
     if not parts:
         raise RenderError("Kurgulanacak part yok.")
-    part_images, voices = [], []
+    part_images, voices, part_videos = [], [], []
     for i, part in enumerate(parts, start=1):
         audio = Path(part["audio"])
         images_of_part = [Path(p) for p in (part.get("images") or ([part["image"]] if part.get("image") else []))]
@@ -418,7 +477,14 @@ def render_video(parts: list[dict], output: Path, work_dir: Path, width: int, he
         missing = [p.name for p in images_of_part if not p.is_file()]
         if missing:
             raise RenderError(f"Part {i}: görsel dosyası yok ({', '.join(missing)}).")
+        # Veo klipleri görsellerle aynı sırada (klibi olmayan sahne None)
+        videos_of_part = [Path(v) if v else None for v in (part.get("videos") or [])]
+        videos_of_part = (videos_of_part + [None] * len(images_of_part))[:len(images_of_part)]
+        lost = [v.name for v in videos_of_part if v is not None and not v.is_file()]
+        if lost:
+            raise RenderError(f"Part {i}: sahne klibi yok ({', '.join(lost)}); klibi yeniden üret ya da kaldır.")
         part_images.append(images_of_part)
+        part_videos.append(videos_of_part)
         voices.append(audio)
     durations = [probe_duration(a) for a in voices]
     too_short = [i + 1 for i, d in enumerate(durations) if d < 1.0]
@@ -429,14 +495,17 @@ def render_video(parts: list[dict], output: Path, work_dir: Path, width: int, he
     # Short: kelime zamanları bir kez alınır; hem altyazı hem hızlı kesim kullanır
     # Dizi replik etiketi ([ELIAS]: "...") altyazıda görünmez
     texts = [dialogue.plain(str(p.get("text") or "")) for p in parts]
-    timings = [caption_timing(text, audio) for text, audio in zip(texts, voices)] if short else []
+    timings = ([caption_timing(text, audio) for text, audio in zip(texts, voices)]
+               if short or scene_cut else [])
     # Sahneler: belgeselde bölümün ses süresi görsellere eşit bölünür; hızlı kesimde vuruş başında
-    images, durations, beat_modes = [], [], []
+    images, durations, beat_modes, videos = [], [], [], []
     for index, (images_of_part, length) in enumerate(zip(part_images, voice_durations)):
         images += images_of_part
+        videos += part_videos[index]
         beats = parts[index].get("beats") or []
-        planned = (beat_durations(beats, texts[index], length, timings[index])
-                   if fast and len(beats) == len(images_of_part) else None)
+        planned = (beat_durations(beats, texts[index], length, timings[index],
+                                  SCENE_MIN if scene_cut else MIN_BEAT)
+                   if (fast or scene_cut) and len(beats) == len(images_of_part) else None)
         if planned:
             durations += planned[0]
             beat_modes.append(planned[1])
@@ -447,6 +516,7 @@ def render_video(parts: list[dict], output: Path, work_dir: Path, width: int, he
     if outro:
         outro_image, outro_voice = outro
         images.append(outro_image)
+        videos.append(None)
         voices.append(outro_voice)
         durations.append(probe_duration(outro_voice) + OUTRO_TAIL)
         tail = OUTRO_TAIL
@@ -456,8 +526,17 @@ def render_video(parts: list[dict], output: Path, work_dir: Path, width: int, he
 
     if not outro:
         durations[-1] += tail
-    fade = 0.0 if fast else FADE
-    scenes = plan_scenes(images, durations, seed, FAST_MOTION_AMOUNT if fast else MOTION_AMOUNT)
+    card_start = None
+    if end_card:
+        card_start = sum(durations)
+        images.append(make_end_card(end_card, width, height, work_dir, fonts_dir))
+        videos.append(None)
+        durations.append(END_CARD_SECONDS)
+        tail += END_CARD_SECONDS      # kart boyunca anlatım yok, sadece kartın sesi
+    fade = 0.0 if fast else SCENE_FADE if scene_cut else FADE
+    scenes = plan_scenes(images, durations, seed, FAST_MOTION_AMOUNT if fast else MOTION_AMOUNT, videos)
+    if end_card:
+        scenes[-1] = Scene(scenes[-1].image, scenes[-1].duration, "zoom_in", END_CARD_MOTION)
     lengths = clip_lengths(scenes, fade)
     total = sum(s.duration for s in scenes)
 
@@ -503,6 +582,9 @@ def render_video(parts: list[dict], output: Path, work_dir: Path, width: int, he
     sfx = plan_sfx([s.duration for s in scenes], *ensure_sfx(sfx_dir), seed) if fast else []
     cue_events = plan_cues(parts, voice_durations, cue_dir, seed)
     sfx += cue_events
+    card_sound = end_card_sound(cue_dir, seed) if end_card else None
+    if card_sound is not None:
+        sfx.append((card_start, card_sound, ACCENT_DB, END_CARD_SECONDS))
     build_audio(voices, tail, total, music, audio, sfx, loudness.Cache(work_dir / "loudness.json"))
 
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -524,9 +606,13 @@ def render_video(parts: list[dict], output: Path, work_dir: Path, width: int, he
         # Whisper ekran kartında mı (cuda) işlemcide mi (cpu) çalıştı; kullanılmadıysa None
         "captionDevice": transcribe.current_device() if caption_mode in ("whisper", "kısmen whisper") else None,
         # Hızlı kesimde görseller nasıl zamanlandı: whisper | kısmen whisper | tahmini | eşit
-        "beatTiming": summarize_beats(beat_modes) if fast else None,
+        "beatTiming": summarize_beats(beat_modes) if fast or scene_cut else None,
         "sfx": len(sfx) - len(cue_events),
         "cues": len(cue_events),
+        "videoClips": sum(1 for s in scenes if s.video is not None),
+        # Kapanış kartı: yazı + sesi (ses kütüphanesi boşsa sessiz kart)
+        "endCard": end_card or None,
+        "endCardSound": card_sound.name if card_sound is not None else None,
     }
 
 

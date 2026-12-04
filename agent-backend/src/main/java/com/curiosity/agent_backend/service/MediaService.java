@@ -183,7 +183,70 @@ public class MediaService {
                 }
             }
         }
-        return Result.done(ready + " görsel hazır (" + batch.size() + " bölüm).");
+        String clips = project.getSeriesId() == null ? "" : sceneClips(project, batch, byPart);
+        return Result.done(ready + " görsel hazır (" + batch.size() + " bölüm)." + clips);
+    }
+
+    /**
+     * Dizi bölümü: konuşma sahneleri karakter kartlarıyla (Veo Fast, 8 sn), seçilen ortam sahneleri görselden
+     * (Veo Lite) sessiz klip olur. Klibi olan atlanır. Reddedilen klip adımı bozmaz: sahne görselle kalır.
+     */
+    private String sceneClips(VideoProject project, java.util.List<ScriptPart> batch,
+                              Map<Long, java.util.List<PartImage>> byPart) {
+        int made = 0, kept = 0;
+        double cost = 0;
+        var failed = new java.util.ArrayList<String>();
+        for (var part : batch) {
+            for (var image : byPart.get(part.getId())) {
+                if (image.getMotion() == null || image.getFile() == null) continue;
+                if (image.getVideoFile() != null) {
+                    kept++;
+                    continue;
+                }
+                try {
+                    var clip = makeClip(image, part, project, AMBIENT_MODEL);
+                    made++;
+                    cost += clip.estimatedCost();
+                } catch (AgentException | PipelineInputException ex) {
+                    failed.add("bölüm " + part.getOrderIndex() + " sahne " + image.getOrderIndex() + ": " + ex.getMessage());
+                }
+            }
+        }
+        if (made + kept + failed.size() == 0) return "";
+        var text = new StringBuilder(String.format(java.util.Locale.ROOT,
+                "\nSahne klipleri: %d yeni (~$%.2f, Google Cloud), %d hazırdı.", made, cost, kept));
+        if (!failed.isEmpty())
+            text.append("\nKlibi olmayan sahne (görselle devam eder): ").append(failed.size()).append("\n- ")
+                    .append(String.join("\n- ", failed));
+        return text.toString();
+    }
+
+    // Ortam klibi modeli (en ucuzu); karakterli sahne Python'da sabit Fast + 8 sn
+    static final String AMBIENT_MODEL = "LITE";
+
+    private AgentGateway.SceneVideo makeClip(PartImage image, ScriptPart part, VideoProject project, String model) {
+        var dir = Path.of(paths.directory(project, OutputPaths.IMAGES));
+        // Her üretimde yeni ad: tarayıcı/kurgu önbelleği eski klibi göstermesin
+        var output = dir.resolve(String.format(java.util.Locale.ROOT, "part-%02d-%02d-veo-%d.mp4",
+                part.getOrderIndex(), image.getOrderIndex(), System.currentTimeMillis()));
+        String prompt = image.getPrompt() == null ? "" : image.getPrompt();
+        var tags = Dialogue.promptTags(prompt);
+        var cast = characters.findBySeriesIdOrderByOrderIndexAscIdAsc(project.getSeriesId());
+        // Karakterli sahne: kartlar referans (Veo gerçekçi yüzü görselden canlandırmıyor)
+        var refs = tags.isEmpty() ? List.<AgentGateway.CharacterReference>of() : characterReferences(project, List.of(prompt));
+        // Konuşan: sahne planından (tek kişi). Eski planlarda yoksa komuttaki karakterler
+        var speakers = image.getBeatText() == null ? List.<String>of()
+                : image.getSpeaker() != null && tags.contains(image.getSpeaker()) ? List.of(image.getSpeaker())
+                : cast.stream().map(SeriesCharacter::getTag).filter(tags::contains).toList();
+        var result = agent.sceneVideo(image.getFile(), prompt, output.toString().replace('\\', '/'), model,
+                project.getFormat().name(), sceneSeconds(image.getBeatText()),
+                cast.stream().map(c -> new AgentGateway.SeriesCharacterInfo(c.getTag(), c.getName(), c.getPersonality()))
+                        .toList(), refs, speakers);
+        if (result == null || result.file() == null || result.file().isBlank()) throw new AgentException();
+        image.setVideoFile(result.file());
+        image.setVideoModel(result.model());
+        images.save(image);
+        return result;
     }
 
     /** Tek bölümün sesini yeniden üretir. */
@@ -235,6 +298,63 @@ public class MediaService {
         }
         state.releasePart(run, true);
         return result;
+    }
+
+    // Konuşma hızı (kelime/sn): sahne metninden klip süresi tahmini
+    private static final double WORDS_PER_SECOND = 2.5;
+
+    /**
+     * Sahne görselini Veo ile sessiz klibe çevirir (ücretli: sadece kullanıcı tıklayınca, model seçimi onun).
+     * Şimdilik dizi bölümlerinde: sahne süresi kısa (replik/cümle), belgeselde 20+ sn'lik görsele klip yetmez.
+     */
+    public PartImage generateSceneVideo(Long imageId, String model) {
+        var partId = images.partId(imageId).orElseThrow(() -> new PipelineInputException("Görsel bulunamadı."));
+        var run = state.startPart(partId, StepType.IMAGES);
+        try {
+            var image = images.findWithPartById(imageId).orElseThrow();
+            var part = image.getPart();
+            var project = part.getProject();
+            if (project.getSeriesId() == null)
+                throw new PipelineInputException("Klip şimdilik sadece dizi bölümlerinde kullanılabilir.");
+            if (image.getFile() == null || safe(image.getFile()).isEmpty())
+                throw new PipelineInputException("Önce sahnenin görselini üret; klip görselden yapılır.");
+            makeClip(image, part, project, model);
+            state.releasePart(run, true);
+            return image;
+        } catch (RuntimeException | Error failure) {
+            // Klip olmadı ama hiçbir dosya değişmedi: Görseller adımı eski durumunda kalır
+            try {
+                state.restorePart(run);
+            } catch (RuntimeException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
+        }
+    }
+
+    /** Klibi kaldırır: kurguda yine durağan görsel kullanılır (dosya diskte kalır). */
+    public PartImage removeSceneVideo(Long imageId) {
+        var partId = images.partId(imageId).orElseThrow(() -> new PipelineInputException("Görsel bulunamadı."));
+        return single(partId, StepType.IMAGES, () -> {
+            var image = images.findWithPartById(imageId).orElseThrow();
+            image.setVideoFile(null);
+            image.setVideoModel(null);
+            return images.save(image);
+        });
+    }
+
+    static Double sceneSeconds(String beatText) {
+        if (beatText == null || beatText.isBlank()) return null;
+        return beatText.trim().split("\\s+").length / WORDS_PER_SECOND;
+    }
+
+    public Optional<Path> videoFile(Long imageId) {
+        var image = images.findById(imageId).orElseThrow(() -> new PipelineInputException("Görsel bulunamadı."));
+        return safe(image.getVideoFile());
+    }
+
+    public AgentGateway.VeoModels veoModels() {
+        return agent.veoModels();
     }
 
     /** Bölümün ses dosyası; yoksa ya da çalışma alanı dışındaysa boş. */

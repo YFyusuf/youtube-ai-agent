@@ -15,7 +15,9 @@ import re
 
 SPEECH = re.compile(r'\[([A-Z0-9]+(?:_[A-Z0-9]+)*)\]:\s*"([^"]+)"')
 ANY_TAG = re.compile(r"\[([^\]\n]{1,40})\]")
-MAX_DIALOGUE_SHARE = 0.35      # konuşma kelimeleri toplamın en fazla %35'i (anlatım ağırlıklı)
+MAX_DIALOGUE_SHARE = 0.35      # varsayılan: konuşma kelimeleri toplamın en fazla %35'i (anlatım ağırlıklı)
+# Dizi kendi sınırını seçebilir (Series.dialogueShare, yüzde); bu aralığın dışı kabul edilmez
+DIALOGUE_SHARE_RANGE = (10, 90)
 MIN_LINES = {"LONG": 4, "SHORT": 1}
 
 
@@ -56,7 +58,16 @@ def has_dialogue(text: str) -> bool:
     return SPEECH.search(text) is not None
 
 
-def validate(script: str, tags: list[str], fmt: str = "LONG") -> list[str]:
+def max_share(percent: int | None) -> float:
+    """Dizinin konuşma payı sınırı (0-1). None ya da aralık dışı → varsayılan %35."""
+    low, high = DIALOGUE_SHARE_RANGE
+    if percent is None or not low <= percent <= high:
+        return MAX_DIALOGUE_SHARE
+    return percent / 100
+
+
+def validate(script: str, tags: list[str], fmt: str = "LONG",
+             share_limit: float = MAX_DIALOGUE_SHARE) -> list[str]:
     """Dizi senaryosunun replik kuralları; boş liste = geçerli. Mesajlar LLM'e geri beslenir."""
     errors: list[str] = []
     known = set(tags)
@@ -77,7 +88,7 @@ def validate(script: str, tags: list[str], fmt: str = "LONG") -> list[str]:
         errors.append(f"Senaryoda {len(lines)} karakter repliği var; en az {minimum} replik olmalı.")
     total = len(plain(script).split())
     spoken = sum(len(speech.split()) for _, speech in lines)
-    if total and spoken / total > MAX_DIALOGUE_SHARE:
-        errors.append(f"Konuşmalar metnin %{round(100 * spoken / total)}'i; anlatım ağırlıklı olmalı, "
-                      f"konuşmalar en fazla %{round(100 * MAX_DIALOGUE_SHARE)}.")
+    if total and spoken / total > share_limit:
+        errors.append(f"Konuşmalar metnin %{round(100 * spoken / total)}'i; en fazla "
+                      f"%{round(100 * share_limit)} olmalı, gerisini anlatıcı taşısın.")
     return errors

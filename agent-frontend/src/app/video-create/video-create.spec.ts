@@ -19,6 +19,16 @@ describe('VideoCreate', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  it('dizi kanalında dikey bölüm de kanalın dizisine bağlanır', () => {
+    component.channels.set([{ id: 2, slug: 'dizi', name: 'Dizi', voiceFile: 'v.wav', voiceEngine: 'QWEN',
+      contentType: 'SERIES', profile: {} as never }]);
+    component.allSeries.set([{ id: 7, channelId: 2, channelName: 'Dizi', name: 'Before You Go', premise: null,
+      dialogueShare: null, episodeCount: 2, characters: [] }]);
+    component.select(component.cards().find(c => c.format === 'SHORT')!);
+    expect(component.seriesId()).toBe(7);
+    expect(component.nextEpisode()).toBe(3);
+  });
 });
 
 describe('modeCards', () => {

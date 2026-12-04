@@ -37,8 +37,8 @@ class ShortScriptRulesTest(unittest.TestCase):
         self.assertTrue(any("Short senaryosu" in e for e in main.validate_script(too_long, is_short=True)))
         slow = short_script(hook="In nineteen fifty-nine a quiet family moved into a small old house at the very end of a long road.")
         self.assertTrue(any("kanca" in e for e in main.validate_script(slow, is_short=True)))
-        # Uzun videoda kanca kuralı yok
-        self.assertFalse(any("kanca" in e for e in main.validate_script(slow, check_min_length=False)))
+        # Tarihle açılış her formatta yavaş giriş sayılır
+        self.assertTrue(any("Yavaş giriş" in e for e in main.validate_script(slow, check_min_length=False)))
 
     def test_call_to_action_ending_is_banned(self):
         script = short_script().replace("So who", "Follow for more. So who")
@@ -57,7 +57,7 @@ class ShortEndpointsTest(unittest.TestCase):
             result = main.generate_script(main.ScriptRequest(topic="Room 13", format="SHORT"))
         self.assertTrue(result["valid"], result["errors"])
         self.assertIn("110-170 kelime", prompts[0])
-        self.assertNotIn("1900-2300", prompts[0])
+        self.assertNotIn(main.LONG_TARGET_WORDS, prompts[0])
 
     def test_split_makes_two_minute_sections_and_short_is_one_section(self):
         # Short (~140 kelime) tek bölüm: bir ses dosyası
@@ -116,6 +116,60 @@ class ShortEndpointsTest(unittest.TestCase):
         self.assertEqual(2, len(prompts))           # eksik liste reddedildi, tekrar istendi
         self.assertIn("ekranda sırayla 5 görsel", prompts[0])
         self.assertEqual(["1", "2", "3", "4", "5"], result["prompts"][0])
+
+
+class LongOpeningTest(unittest.TestCase):
+    """Studio: izleyici ilk dakikada gidiyor; uzun videonun ilk ~30 sn'si kodla denetlenir."""
+    HOOK = "Every person you have ever met carries a memory that never happened."
+    QUESTION = "So which of yours is fake, and how would you ever know?"
+
+    def long_script(self, hook=None, question=True):
+        body = short_script(sentences=10).split(". ", 1)[1]   # soruyla biten gövde
+        opening = [hook or self.HOOK] + ([self.QUESTION] if question else [])
+        return " ".join(opening + [body])
+
+    def test_strong_opening_passes(self):
+        self.assertEqual([], main.validate_script(self.long_script(), check_min_length=False))
+
+    def test_opening_must_ask_its_question_early(self):
+        errors = main.validate_script(self.long_script(question=False), check_min_length=False)
+        self.assertTrue(any(f"İlk {main.OPENING_WORDS} kelimede" in e for e in errors), errors)
+        # Short'ta ve dizi bölümünde bu kural yok
+        self.assertFalse(any("kelimede" in e for e in main.validate_script(short_script(), is_short=True)))
+
+    def test_long_hook_slow_openers_and_intros_are_caught(self):
+        long_hook = ("Every person you have ever met in your whole life carries at least one small memory "
+                     "that simply never happened to them at all.")
+        self.assertTrue(any("kanca en fazla" in e
+                            for e in main.validate_script(self.long_script(hook=long_hook), check_min_length=False)))
+        for slow in ("On a cold night in Ohio, a man woke up screaming.",
+                     "In the summer of nineteen ninety, everything changed for one family.",
+                     "It was a quiet evening when the phone rang."):
+            errors = main.validate_script(self.long_script(hook=slow), check_min_length=False)
+            self.assertTrue(any("Yavaş giriş" in e for e in errors), (slow, errors))
+        intro = main.validate_script(self.long_script(hook="In this video we look at fake memories."),
+                                     check_min_length=False)
+        self.assertTrue(any("tanıtım" in e for e in intro), intro)
+        # "In" ile başlamak tek başına yavaş değil
+        fine = main.validate_script(self.long_script(hook="In your head right now sits a memory that never happened."),
+                                    check_min_length=False)
+        self.assertFalse(any("Yavaş giriş" in e for e in fine), fine)
+
+    def test_long_video_targets_eight_to_ten_minutes(self):
+        self.assertIn("1200-1500 kelime", main.script_prompt(main.ScriptRequest(topic="t")))
+        # Uzunluk sadece üretimde denetlenir; açılış kuralları geçen gövdeyi çoğalt
+        def sized(words):
+            body = self.long_script()
+            filler = " ".join(f"{STARTS[i % len(STARTS)]} dust settled over the empty field again." for i in range(words // 8))
+            return body.replace(self.QUESTION, self.QUESTION + " " + filler, 1)
+        too_long = main.validate_script(sized(1800))
+        self.assertTrue(any("en fazla 1700" in e and "Dolguyu kes" in e for e in too_long), too_long)
+        self.assertFalse(any("kelime;" in e for e in main.validate_script(sized(1300))))
+        self.assertTrue(any("en az 1050" in e for e in main.validate_script(sized(600))))
+
+    def test_writer_and_editor_are_told_about_the_opening(self):
+        self.assertIn("İlk 80 kelime içinde", main.script_prompt(main.ScriptRequest(topic="t")))
+        self.assertIn("AÇILIŞ (en önemli ölçüt", main.REVIEW_PROMPT)
 
 
 class ScriptQualityTest(unittest.TestCase):

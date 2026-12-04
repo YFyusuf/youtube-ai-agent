@@ -5,6 +5,10 @@ tarifi); kurallar kodla doğrulanır. Sahne fal.ai ile 1280x720 üretilir, yazı
 Pillow basar: yazı tarafına koyu geçiş, ekranı dolduran boyut, kalın siyah
 kontur, yumuşak gölge. Yazıyı modele çizdirmiyoruz: görsel modelleri harfleri bozar.
 
+3. aday MİNİMAL (2026-12-04, Studio: en çok tıklanan kapaklar yazısız, karanlıkta tek özne;
+yazı kalabalık kapaklar en az tıklananlardı): yazısız ya da tek satır 1-2 kelime, sahnede tek çarpıcı
+özne. Kullanıcı hangisinin tıklandığını kendi kanalında görsün diye her üretimde bir tane gelir.
+
 Short/Reels (vertical=True): 1080x1920 dikey kapak, yazı üstte ortalı ("top"),
 konu alt yarıda. Yazı, Instagram profil ızgarasının kırptığı orta 3:4 alanın içinde kalır.
 """
@@ -21,6 +25,8 @@ VERTICAL_SIZE = (1080, 1920)       # Shorts/Reels kapağı
 MAX_BYTES = 2 * 1024 * 1024        # YouTube sınırı
 LINE_MAX = 14                      # satır başına en fazla karakter
 WORDS = (2, 5)
+MINIMAL_INDEX = 3                  # kaçıncı aday minimal (1'den)
+MINIMAL_WORDS = (0, 2)             # minimal aday: yazısız ya da 1-2 kelime
 TEXT_AREA = 0.54                   # yazının kapladığı genişlik oranı
 MARGIN = 56
 WHITE, RED = (255, 255, 255), (229, 57, 53)
@@ -39,6 +45,10 @@ Story excerpt:
 Create 3 DIFFERENT thumbnail candidates. RULES for each:
 - "lines": 1 or 2 lines, {wmin}-{wmax} words in total, each line at most {lmax} characters,
   UPPERCASE. It must COMPLEMENT the title (curiosity gap), never repeat the title.
+  EXCEPTION - candidate 3 is MINIMAL (on this channel minimal thumbnails get the most clicks):
+  "lines" is [] (no text at all) or ONE line of 1-2 words; its "scene" is ONE striking subject only
+  (a single light, a silhouette, one object, one face in shadow) in near-total darkness, strong contrast,
+  nothing else in the frame.
 - "accent": which line is red (1 or 2), or 0 for none.
 {side_rule}
 - "scene": an English text-to-image prompt (one or two sentences) for the background:
@@ -81,7 +91,8 @@ def parse(raw: str) -> list[dict]:
     for c in candidates:
         lines = [re.sub(r"\s+", " ", str(l)).strip().upper() for l in (c.get("lines") or []) if str(l).strip()]
         out.append({"lines": lines, "accent": int(c.get("accent") or 0),
-                    "side": str(c.get("side") or "").lower().strip(), "scene": str(c.get("scene") or "").strip()})
+                    "side": str(c.get("side") or "").lower().strip(), "scene": str(c.get("scene") or "").strip(),
+                    "minimal": len(out) + 1 == MINIMAL_INDEX})
     return out
 
 
@@ -94,10 +105,14 @@ def validate(candidates: list[dict], title: str, vertical: bool = False) -> list
     for i, c in enumerate(candidates, start=1):
         text = " ".join(c["lines"])
         words = len(text.split())
-        if not 1 <= len(c["lines"]) <= 2:
-            errors.append(f"Aday {i}: 1 ya da 2 satır olmalı.")
-        if not WORDS[0] <= words <= WORDS[1]:
-            errors.append(f"Aday {i}: {WORDS[0]}-{WORDS[1]} kelime olmalı ({words}): \"{text}\".")
+        if i == MINIMAL_INDEX:
+            if len(c["lines"]) > 1 or not MINIMAL_WORDS[0] <= words <= MINIMAL_WORDS[1]:
+                errors.append(f"Aday {i} MİNİMAL: yazısız ([]) ya da tek satır 1-2 kelime olmalı (\"{text}\").")
+        else:
+            if not 1 <= len(c["lines"]) <= 2:
+                errors.append(f"Aday {i}: 1 ya da 2 satır olmalı.")
+            if not WORDS[0] <= words <= WORDS[1]:
+                errors.append(f"Aday {i}: {WORDS[0]}-{WORDS[1]} kelime olmalı ({words}): \"{text}\".")
         too_long = [l for l in c["lines"] if len(l) > LINE_MAX]
         if too_long:
             errors.append(f"Aday {i}: satır en fazla {LINE_MAX} karakter: {too_long}.")
@@ -113,21 +128,31 @@ def validate(candidates: list[dict], title: str, vertical: bool = False) -> list
         bad = [w for w in FORBIDDEN_IN_SCENE if re.search(rf"\b{re.escape(w)}\b", scene)]
         if bad:
             errors.append(f"Aday {i}: sahnede yazı/harf istenmemeli ({bad}).")
-        if text.lower() == title.strip().lower():
+        if text and text.lower() == title.strip().lower():
             errors.append(f"Aday {i}: başlığı tekrar etmemeli.")
-        if text in seen:
+        if text and text in seen:
             errors.append(f"Aday {i}: yazılar birbirinden farklı olmalı.")
         seen.add(text)
     return errors
 
 
+MINIMAL_STYLE = (", minimalist composition, one single striking subject, everything else lost in deep darkness, "
+                 "strong light-dark contrast")
+
+
 def scene_prompt(candidate: dict) -> str:
+    if candidate.get("minimal") and not candidate["lines"]:
+        # Yazısız kapak: yazı alanı bırakmaya gerek yok, özne ortada
+        frame = "vertical 9:16 cover" if candidate["side"] == "top" else "YouTube thumbnail"
+        return (candidate["scene"] + f", dramatic cinematic {frame}, single subject centered" + MINIMAL_STYLE
+                + ", moody low-key lighting, sharp focus, photorealistic, no text, no letters, no logos, no watermark")
+    extra = MINIMAL_STYLE if candidate.get("minimal") else ""
     if candidate["side"] == "top":
-        return (candidate["scene"] + ", dramatic cinematic vertical 9:16 cover background, single strong subject "
+        return (candidate["scene"] + extra + ", dramatic cinematic vertical 9:16 cover background, single strong subject "
                 "in the lower half, dark empty negative space in the upper third, high contrast, moody low-key "
                 "lighting, sharp focus, photorealistic, no text, no letters, no logos, no watermark")
     subject_side = "left" if candidate["side"] == "right" else "right"
-    return (candidate["scene"] + f", dramatic cinematic YouTube thumbnail background, single strong subject on the "
+    return (candidate["scene"] + extra + f", dramatic cinematic YouTube thumbnail background, single strong subject on the "
             f"{subject_side} third, dark empty negative space on the {candidate['side']} side, high contrast, "
             "moody low-key lighting, sharp focus, photorealistic, no text, no letters, no logos, no watermark")
 
@@ -167,6 +192,8 @@ def compose(background: Path, lines: list[str], accent: int, side: str, font_pat
     top_layout = side == "top"
     W, H = VERTICAL_SIZE if top_layout else (WIDTH, HEIGHT)
     img = ImageOps.fit(Image.open(background).convert("RGB"), (W, H), Image.LANCZOS)
+    if not lines:
+        return _save(img, output)   # yazısız (minimal) kapak: sahne olduğu gibi
 
     # Yazı tarafında koyu geçiş: kenarda %85 siyah, ortaya doğru sıfır
     if top_layout:
@@ -210,7 +237,11 @@ def compose(background: Path, lines: list[str], accent: int, side: str, font_pat
     img = Image.composite(Image.new("RGB", img.size, (0, 0, 0)), img,
                           shadow.filter(ImageFilter.GaussianBlur(size // 10)).point(lambda v: int(v * 0.8)))
     img.paste(text_layer, (0, 0), text_layer)
+    return _save(img, output)
 
+
+def _save(img, output: Path) -> Path:
+    """≤2 MB JPG (YouTube sınırı); atomik yazılır."""
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp = output.with_suffix(".tmp.jpg")
     for quality in (92, 85, 78, 70):

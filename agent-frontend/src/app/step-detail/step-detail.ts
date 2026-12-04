@@ -2,10 +2,11 @@ import { Component, inject, OnInit, signal } from '@angular/core';
 import { RouterLink, ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ProjectService, StepDetailResponse } from '../services/project';
+import { PartList, PartView } from '../project-detail/cards/part-list/part-list';
 
 @Component({
   selector: 'app-step-detail',
-  imports: [RouterLink, FormsModule],
+  imports: [RouterLink, FormsModule, PartList],
   templateUrl: './step-detail.html',
   styleUrl: './step-detail.scss'
 })
@@ -22,6 +23,11 @@ export class StepDetail implements OnInit {
   saved = signal(false);
 
   private stepId!: number;
+
+  // Bu adımın ürettikleri (sesler / sahne komutları / görseller) adım sayfasında da görünür
+  mediaView(type: string): PartView | null {
+    return type === 'VOICE' ? 'voice' : type === 'VISUAL_PROMPTS' ? 'prompts' : type === 'IMAGES' ? 'images' : null;
+  }
 
   ngOnInit(): void {
     const idParam = this.route.snapshot.paramMap.get('stepId');

@@ -39,6 +39,22 @@ public class PartImage {
     private String query;
     private String stockId;     // Pexels fotoğraf no (aynı videoda tekrar kullanılmasın)
     private String credit;      // "Fotoğrafçı / Pexels" ya da "Kendi görselin"
+    // Veo ile hareketlendirilmiş sessiz klip (kurguda görselin yerine oynar); görsel değişince silinir
+    private String videoFile;
+    private String videoModel;  // LITE | FAST
+    // Dizi sahnesi: SPEECH (konuşma, karakter kartlarıyla klip) | AMBIENT (ortam klibi) | null (durağan görsel)
+    private String motion;
+    // Konuşma sahnesinde konuşanın etiketi; klipte sadece o konuşur, komuttaki diğerleri dinler
+    private String speaker;
+
+    // Görsel değişirse eski klip artık o görseli göstermez: klip düşer (arşiv önce dosyayı, sonra klibi taşır)
+    public void setFile(String file) {
+        if (!java.util.Objects.equals(this.file, file)) {
+            this.videoFile = null;
+            this.videoModel = null;
+        }
+        this.file = file;
+    }
 
     public boolean isStock() {
         return "STOCK".equals(source);

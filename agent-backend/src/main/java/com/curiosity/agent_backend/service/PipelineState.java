@@ -183,6 +183,16 @@ public class PipelineState {
         return previous;
     }
 
+    /** Tek iş başarısız ama dosyalar değişmedi (ör. klip reddedildi): adım eski durumuna döner, hata sayılmaz. */
+    public void restorePart(PartRun run) {
+        var step = lockStep(run.stepId());
+        step.setStatus(run.previous());
+        step.setLog(run.log());
+        step.setStartedAt(run.started());
+        step.setFinishedAt(run.finished());
+        refresh(step.getProject());
+    }
+
     public void releasePart(PartRun run, boolean succeeded) {
         var step = lockStep(run.stepId());
         if (!succeeded) {

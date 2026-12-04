@@ -7,6 +7,8 @@ from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from PIL import Image
+
 import render
 from render import (FADE, MIN_BEAT, MOTION_ORDER, Scene, beat_durations, clip_lengths, find_music,
                     find_outro, plan_scenes, render_video, RenderError)
@@ -223,6 +225,32 @@ class RenderIntegrationTest(unittest.TestCase):
             self.assertIn("Dialogue: 0,0:00:03.00,", ass)
             self.assertIn("Dialogue: 0,0:00:00.20,", ass)
 
+    def test_series_episode_shows_the_speaker_when_the_line_starts(self):
+        # Dizi bölümü (uzun, scenes=True): replik görseli repliğin ilk kelimesinde gelir
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            red, blue, wav = root / "r.png", root / "b.png", root / "p.wav"
+            ffmpeg("-f", "lavfi", "-i", "color=c=red:s=640x360", "-frames:v", 1, red)
+            ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=640x360", "-frames:v", 1, blue)
+            make_tone(wav, 4.0)
+            heard = [("Rain", 0.2, 0.6), ("fell.", 0.7, 1.0), ("Then", 3.0, 3.3), ("go.", 3.4, 3.7)]
+            part = {"audio": str(wav), "images": [str(red), str(blue)],
+                    "text": 'Rain fell. [ADAM]: "Then go."', "beats": ["Rain fell.", '"Then go."']}
+            out = root / "s.mp4"
+            with patch.object(render.transcribe, "word_times", return_value=heard):
+                result = render_video([part], out, root / "w", 640, 360, scenes=True)
+            self.assertEqual("whisper", result["beatTiming"])
+            self.assertEqual(0, result["sfx"])          # sahne kurgusunda whoosh yok
+
+            def rgb_at(t):
+                raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(out), "-frames:v", "1",
+                                      "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                                     capture_output=True).stdout
+                return raw[0], raw[2]
+            red_at, blue_at = rgb_at(2.0), rgb_at(3.6)
+            self.assertGreater(red_at[0], red_at[1])    # anlatımda ilk sahne
+            self.assertGreater(blue_at[1], blue_at[0])  # "Then go." söylenirken konuşanın sahnesi
+
     def test_fast_short_hard_cuts_on_the_first_word_of_each_beat(self):
         with TemporaryDirectory() as d:
             root = Path(d)
@@ -281,6 +309,52 @@ class RenderIntegrationTest(unittest.TestCase):
                 render_video([{"audio": parts[0]["audio"], "images": [parts[0]["images"][0], str(root / "yok.png")]}],
                              root / "x.mp4", root / "w", 640, 360)
             self.assertIn("yok.png", str(ctx.exception))
+
+    def test_scene_video_clip_replaces_the_still_and_is_frozen_when_short(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            wav, a, b = root / "p.wav", root / "a.png", root / "b.png"
+            make_tone(wav, 4.0)
+            make_image(a, "red")
+            make_image(b, "blue")
+            clip = root / "veo.mp4"   # 1 sn'lik klip, sahne ~2 sn: son kare bekletilir
+            ffmpeg("-f", "lavfi", "-i", "testsrc2=s=720x1280:r=24:d=1", "-f", "lavfi", "-i", "sine=d=1",
+                   "-shortest", clip)
+            out = root / "v.mp4"
+            result = render_video([{"audio": str(wav), "images": [str(a), str(b)], "videos": [str(clip), None]}],
+                                  out, root / "w", 360, 640)
+            self.assertEqual(1, result["videoClips"])
+            self.assertAlmostEqual(4.0 + render.CLOSE_FADE, float(probe(out, "format=duration")), delta=0.15)
+            with self.assertRaises(RenderError) as ctx:
+                render_video([{"audio": str(wav), "images": [str(a)], "videos": [str(root / "gone.mp4")]}],
+                             root / "x.mp4", root / "w", 360, 640)
+            self.assertIn("gone.mp4", str(ctx.exception))
+
+    def test_series_end_card_follows_the_last_scene_with_a_hit(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            wav, a = root / "p.wav", root / "a.png"
+            make_tone(wav, 3.0)
+            make_image(a, "red")
+            lib = root / "sfx"; lib.mkdir()
+            make_tone(lib / "impact-01.wav", 1.0, 60)
+            out = root / "v.mp4"
+            result = render_video([{"audio": str(wav), "images": [str(a)]}], out, root / "w", 360, 640,
+                                  short=True, cue_dir=lib, end_card="TO BE CONTINUED...")
+            expected = 3.0 + render.SHORT_TAIL + render.END_CARD_SECONDS
+            self.assertAlmostEqual(expected, float(probe(out, "format=duration")), delta=0.15)
+            self.assertEqual(("TO BE CONTINUED...", "impact-01.wav"), (result["endCard"], result["endCardSound"]))
+            # Son kare: kararmış zemin, ortada beyaz yazı
+            frame = root / "last.png"
+            ffmpeg("-sseof", "-0.3", "-i", out, "-frames:v", "1", frame)
+            with Image.open(frame) as img:
+                gray = img.convert("L")
+                self.assertLess(gray.getpixel((5, 5)), 30)
+                self.assertGreater(gray.crop((0, 280, 360, 360)).getextrema()[1], 200)
+            # Kart yoksa eskisi gibi
+            plain = render_video([{"audio": str(wav), "images": [str(a)]}], root / "n.mp4", root / "w", 360, 640,
+                                 short=True, cue_dir=lib)
+            self.assertIsNone(plain["endCard"])
 
     def test_missing_file_is_a_readable_error(self):
         with TemporaryDirectory() as d:

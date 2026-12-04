@@ -40,6 +40,7 @@ h3 { font-size: 13.5px; font-weight: 500; color: var(--text-dim); margin: 18px 0
   textarea { resize: vertical; }
 }
 .series-fields { margin-top: 10px; }
+.series-fields .share { max-width: 110px; }
 
 .card-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .danger { color: #e0736d; }

@@ -17,7 +17,8 @@ public class VideoProject {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false)
+    // TEXT: dizi bölümünde konu, bölümün olay özetidir (255 karakteri rahatça aşar)
+    @Column(nullable = false, columnDefinition = "TEXT")
     private String topic;
 
     // Klasör slug'ı; tam yol: projects/{kanal}/{format}/{tarih}_{folderName}

@@ -1,4 +1,4 @@
-import { Component, effect, inject, input, output, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { MusicTrack, ProjectDetailResponse, ProjectService } from '../../../services/project';
 
 /**
@@ -15,6 +15,8 @@ export class MusicPicker {
   private projectService = inject(ProjectService);
 
   project = input.required<ProjectDetailResponse>();
+  // Yenileme her 2 sn'de yeni proje nesnesi getirir; liste sadece id değişince yüklenir (titreme olmasın)
+  private projectId = computed(() => this.project().id);
   waiting = input(false);   // RENDER müzik seçimini bekliyor
   locked = input(false);
   changed = output<ProjectDetailResponse>();
@@ -27,7 +29,7 @@ export class MusicPicker {
 
   constructor() {
     // Proje değişince (başka projeye geçiş) öneriler yeniden yüklenir
-    effect(() => this.load(this.project().id));
+    effect(() => this.load(this.projectId()));
   }
 
   load(projectId: number): void {

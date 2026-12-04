@@ -35,13 +35,16 @@ public class VideoProjectController {
     private final OutputPaths paths;
     private final MetadataService metadata;
     private final com.curiosity.agent_backend.service.SeriesService seriesService;
+    private final ProjectDeletionService deletion;
 
     public VideoProjectController(VideoProjectService projectService,
                                   PipelineService pipelineService, PipelineState state,
                                   ScriptPartService parts, MediaService media, OutputPaths paths,
                                   MetadataService metadata,
-                                  com.curiosity.agent_backend.service.SeriesService seriesService) {
+                                  com.curiosity.agent_backend.service.SeriesService seriesService,
+                                  ProjectDeletionService deletion) {
         this.seriesService = seriesService;
+        this.deletion = deletion;
         this.projectService = projectService;
         this.pipelineService = pipelineService;
         this.state = state;
@@ -49,6 +52,13 @@ public class VideoProjectController {
         this.media = media;
         this.paths = paths;
         this.metadata = metadata;
+    }
+
+    // Videoyu sil: kayıt + SSD'deki klasör (Drive arşivi ve stok kalır). Geri alınamaz; arayüz onay ister
+    @DeleteMapping("/{id}")
+    public java.util.Map<String, String> deleteProject(@PathVariable Long id) {
+        var folder = deletion.delete(id);
+        return folder == null ? java.util.Map.of() : java.util.Map.of("deletedFolder", folder);
     }
 
     @PostMapping
@@ -143,6 +153,24 @@ public class VideoProjectController {
     @PostMapping("/part-images/{imageId}/generate")
     public PartResponse.Image regenerateImage(@PathVariable Long imageId) {
         return PartResponse.Image.from(media.regenerateImage(imageId));
+    }
+
+    // Sahne görselini Veo ile hareketlendir (ücretli; tıklama onaydır). model: LITE | FAST
+    @PostMapping("/part-images/{imageId}/video")
+    public PartResponse.Image generateSceneVideo(@PathVariable Long imageId,
+                                                 @RequestParam(defaultValue = "LITE") String model) {
+        return PartResponse.Image.from(media.generateSceneVideo(imageId, model));
+    }
+
+    @DeleteMapping("/part-images/{imageId}/video")
+    public PartResponse.Image removeSceneVideo(@PathVariable Long imageId) {
+        return PartResponse.Image.from(media.removeSceneVideo(imageId));
+    }
+
+    // Veo modelleri ve tahmini fiyatları (arayüzdeki seçim)
+    @GetMapping("/veo-models")
+    public com.curiosity.agent_backend.agent.AgentGateway.VeoModels veoModels() {
+        return media.veoModels();
     }
 
     /** Başlık seçimi / açıklama-etiket düzeltmesi (METADATA adımından sonra). */

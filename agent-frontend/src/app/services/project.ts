@@ -158,6 +158,7 @@ export interface SeriesResponse {
   channelName: string;
   name: string;
   premise: string | null;   // dünya/hikâye özeti (İngilizce, senaryo yazarına gider)
+  dialogueShare: number | null;   // konuşma payı sınırı, yüzde (null = %35)
   episodeCount: number;
   characters: SeriesCharacter[];
 }
@@ -193,6 +194,28 @@ export interface PartImage {
   source: 'AI' | 'STOCK' | 'UPLOAD';
   query: string | null;      // gerçek fotoğraf arama sorgusu (Pexels)
   credit: string | null;     // "Fotoğrafçı / Pexels" ya da "Kendi görselin"
+  hasVideo: boolean;         // Veo klibi var: kurguda görselin yerine oynar
+  videoModel: string | null; // LITE | FAST
+  motion: 'SPEECH' | 'AMBIENT' | null;  // dizi sahnesi: konuşma / ortam klibi, null = durağan
+}
+
+// Veo modeli ve tahmini fiyatı (sessiz 720p)
+export interface VeoModel {
+  key: string;
+  label: string;
+  perSecond: number;  // $ / sn
+  clip4s: number;     // 4 sn'lik klibin tahmini maliyeti ($)
+}
+// Karakterli sahne: kartlarla çekilir, model/süre sabit
+export interface CharacterClip {
+  model: string;
+  seconds: number;
+  cost: number;
+}
+export interface VeoModels {
+  defaultModel: string;
+  models: VeoModel[];
+  characterClip: CharacterClip | null;
 }
 
 export interface StepDetailResponse {
@@ -206,6 +229,7 @@ export interface StepDetailResponse {
   projectId: number;
   projectTopic: string;
   rawScript: string | null;
+  seriesId: number | null;
 }
 
 @Injectable({
@@ -296,8 +320,13 @@ export class ProjectService {
   createSeries(channelId: number, name: string, premise: string | null): Observable<SeriesResponse> {
     return this.http.post<SeriesResponse>('http://localhost:8080/api/series', { channelId, name, premise });
   }
-  updateSeries(id: number, name: string, premise: string | null): Observable<SeriesResponse> {
-    return this.http.put<SeriesResponse>(`http://localhost:8080/api/series/${id}`, { name, premise });
+  updateSeries(id: number, name: string, premise: string | null,
+               dialogueShare: number | null): Observable<SeriesResponse> {
+    return this.http.put<SeriesResponse>(`http://localhost:8080/api/series/${id}`, { name, premise, dialogueShare });
+  }
+  // Videoyu sil: kayıt + SSD klasörü (Drive arşivi ve stok kalır)
+  deleteProject(id: number): Observable<{ deletedFolder?: string }> {
+    return this.http.delete<{ deletedFolder?: string }>(`${this.baseUrl}/${id}`);
   }
   deleteSeries(id: number): Observable<void> {
     return this.http.delete<void>(`http://localhost:8080/api/series/${id}`);
@@ -453,5 +482,18 @@ export class ProjectService {
   }
   regenerateImage(imageId: number): Observable<PartImage> {
     return this.http.post<PartImage>(`${this.baseUrl}/part-images/${imageId}/generate`, {});
+  }
+  // Sahne klibi (Veo, ücretli: sadece tıklayınca)
+  veoModels(): Observable<VeoModels> {
+    return this.http.get<VeoModels>(`${this.baseUrl}/veo-models`);
+  }
+  generateSceneVideo(imageId: number, model: string): Observable<PartImage> {
+    return this.http.post<PartImage>(`${this.baseUrl}/part-images/${imageId}/video?model=${encodeURIComponent(model)}`, {});
+  }
+  removeSceneVideo(imageId: number): Observable<PartImage> {
+    return this.http.delete<PartImage>(`${this.baseUrl}/part-images/${imageId}/video`);
+  }
+  partVideoUrl(imageId: number, v?: string | null): string {
+    return `${this.baseUrl}/part-images/${imageId}/video?v=${encodeURIComponent(v ?? '')}`;
   }
 }

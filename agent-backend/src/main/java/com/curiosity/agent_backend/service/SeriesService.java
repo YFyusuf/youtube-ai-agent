@@ -22,7 +22,16 @@ import java.util.Locale;
  */
 @Service
 public class SeriesService {
-    public record SeriesInput(String name, String premise) {}
+    // dialogueShare: konuşma payı sınırı (yüzde); null = varsayılan
+    public record SeriesInput(String name, String premise, Integer dialogueShare) {
+        public SeriesInput(String name, String premise) {
+            this(name, premise, null);
+        }
+    }
+
+    // Agent'taki dialogue.DIALOGUE_SHARE_RANGE ile aynı
+    static final int MIN_DIALOGUE_SHARE = 10;
+    static final int MAX_DIALOGUE_SHARE = 90;
     public record CharacterInput(String name, String appearance, String personality, String voiceDescription) {}
 
     static final int MAX_TEXT = 4000;
@@ -151,6 +160,11 @@ public class SeriesService {
         if (input == null) throw new PipelineInputException("Dizi bilgisi boş.");
         target.setName(requireName(input.name()));
         target.setPremise(text(input.premise()));
+        var share = input.dialogueShare();
+        if (share != null && (share < MIN_DIALOGUE_SHARE || share > MAX_DIALOGUE_SHARE))
+            throw new PipelineInputException("Konuşma payı %" + MIN_DIALOGUE_SHARE + " ile %" + MAX_DIALOGUE_SHARE
+                    + " arasında olmalı (boş = varsayılan %35).");
+        target.setDialogueShare(share);
     }
 
     private static void applyTexts(SeriesCharacter target, CharacterInput input) {

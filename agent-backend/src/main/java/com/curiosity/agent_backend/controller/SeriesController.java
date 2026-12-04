@@ -20,7 +20,7 @@ import java.util.Optional;
 @RestController
 @RequestMapping("/api/series")
 public class SeriesController {
-    public record CreateSeriesRequest(Long channelId, String name, String premise) {}
+    public record CreateSeriesRequest(Long channelId, String name, String premise, Integer dialogueShare) {}
 
     private final SeriesService series;
     private final CharacterCardService cards;
@@ -39,7 +39,7 @@ public class SeriesController {
     @PostMapping
     public SeriesResponse create(@RequestBody CreateSeriesRequest request) {
         return response(series.create(request.channelId(),
-                new SeriesService.SeriesInput(request.name(), request.premise())));
+                new SeriesService.SeriesInput(request.name(), request.premise(), request.dialogueShare())));
     }
 
     @PutMapping("/{id}")

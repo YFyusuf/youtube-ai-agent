@@ -16,6 +16,8 @@ import cues
 import stock_images
 import voice_engines
 import dialogue
+import scenes
+import veo
 from fal import FalError, flux_image, seedream_edit, seedream_image
 from channel_profile import DEFAULTS as PROFILE_DEFAULTS, ChannelProfile, resolve as resolve_profile
 from pathlib import Path
@@ -71,14 +73,18 @@ class SeriesInfo(BaseModel):
     premise: str | None = None
     episode: int | None = None
     characters: list[SeriesCharacterInfo] = []
+    dialogueShare: int | None = None   # konuşma payı sınırı, yüzde (None = %35)
 
     def tags(self) -> list[str]:
         return [c.tag for c in self.characters]
 
+    def share_limit(self) -> float:
+        return dialogue.max_share(self.dialogueShare)
+
 
 ScriptRequest.model_rebuild()
 
-SOURCE_MAX_CHARS = 16000           # uzun senaryo ~2300 kelime ≈ 14 bin karakter
+SOURCE_MAX_CHARS = 16000           # uzun senaryo (eski 15 dk ~2300 kelime ≈ 14 bin karakter; yeni ~9 bin)
 
 # Dizi bölümü: anlatıcı anlatır, karakterler kısa repliklerle konuşur (biçim ve denetim: dialogue.py)
 SERIES_RULES = """
@@ -93,7 +99,7 @@ REPLİK BİÇİMİ (ZORUNLU, kod denetler):
   Örnek: The door was already open. [{example}]: "You shouldn't have come back here." Nobody answered.
 - SADECE yukarıdaki etiketleri kullan; yeni karakter konuşturma (gerekirse anlatıcı aktarır).
 - Konuşmanın içinde çift tırnak kullanma (gerekirse tek tırnak).
-- Replikler kısa olsun (1-2 cümle). Anlatım ağırlıklı: konuşmalar metnin en fazla üçte biri.
+- Replikler kısa olsun (1-2 cümle). Konuşmalar metnin en fazla %{share}'i; gerisini anlatıcı taşır.
 - Uzun bölümde en az 4, Short'ta en az 1 replik olsun.
 - Karakterler kişiliklerine uygun konuşsun; anlatıcı karakterlerin adını kullanabilir."""
 
@@ -109,6 +115,7 @@ def series_rules(series: SeriesInfo) -> str:
             .replace("{episode}", str(series.episode or 1))
             .replace("{premise}", series.premise or "belirtilmedi")
             .replace("{characters}", characters)
+            .replace("{share}", str(round(100 * series.share_limit())))
             .replace("{example}", series.characters[0].tag if series.characters else "TAG"))
 
 DERIVED_RULES = """
@@ -162,8 +169,16 @@ EDİTÖR NOTLARI:
 
 
 # Formata göre uzunluk ve açılış kuralları (ortak kurallar SCRIPT_SYSTEM_RULES'ta)
-LONG_FORMAT_RULES = """- Uzunluk: yaklaşık 1900-2300 kelime. Akıcı, sürükleyici bir anlatı.
-- İlk iki cümlede izleyiciyi yakala; güçlü, atmosferik bir açılış yap."""
+LONG_FORMAT_RULES = """- Uzunluk: yaklaşık 1200-1500 kelime (≈8-10 dk). Akıcı, sürükleyici, dolgusuz bir anlatı;
+  her paragraf izleyiciyi bir sonrakine taşısın, tekrar ve uzun arka plan yok.
+- AÇILIŞ (ilk ~30 sn, ilk 80 kelime) videonun kaderini belirler; izleyicinin çoğu burada gider:
+  * İLK CÜMLE kancadır: en fazla 20 kelime; konunun en çarpıcı/rahatsız edici detayı ya da
+    doğrudan izleyiciye dönük bir iddia. Tarihle, yer/isimle, arka planla ya da
+    'In nineteen fifty-nine...', 'On a cold night...' gibi yavaş bir girişle BAŞLAMA.
+  * İlk 80 kelime içinde videonun peşine düşeceği merkezi SORUYU açıkça sor (soru işaretiyle);
+    cevabı hemen verme, izleyici cevabı merak ederek kalsın.
+  * 'In this video', 'today we', 'welcome', 'let's dive in' gibi tanıtım/kanal cümleleri YOK.
+  * Arka plan bilgisi kancadan ve sorudan SONRA gelir."""
 
 SHORT_FORMAT_RULES = """- Bu bir YouTube Shorts / Instagram Reels senaryosu: dikey video, yaklaşık 45-70 saniye.
 - Uzunluk: 110-170 kelime. Tek bir çarpıcı an ya da fikir; arka plan anlatma,
@@ -228,10 +243,25 @@ OPEN_CLOSING = """KAPANIŞ:
 # beslenip senaryo yeniden ürettirilir (CLAUDE.md, Bölüm 4.2).
 
 MAX_SENTENCE_LENGTH = 250          # XTTS v2 cümle başına limit
-MIN_WORD_COUNT = 1500              # hedef 1900-2300; bunun çok altı kabul edilmez
+# Uzun video 8-10 dk (2026-12-04, Studio: 13-15 dk'lık videolar ortalama 2-3 dk izleniyordu, ~%22)
+LONG_TARGET_WORDS = "1200-1500"
+MIN_WORD_COUNT = 1050              # hedefin çok altı kabul edilmez
+MAX_WORD_COUNT = 1700              # model uzatmaya meyilli; üstü yeniden yazdırılır
 SHORT_MIN_WORDS = 100              # Short hedefi 110-170 kelime (≈45-70 sn)
 SHORT_MAX_WORDS = 180
 SHORT_HOOK_MAX_WORDS = 16          # Short'un ilk cümlesi (kanca) kısa olmalı
+LONG_HOOK_MAX_WORDS = 20           # uzun videonun ilk cümlesi (kanca)
+OPENING_WORDS = 80                 # uzun video: ilk ~30 sn; merkezi soru burada sorulmalı
+# İlk cümlede yavaş giriş: tarih/zaman/masal kalıbıyla başlamak (Studio: izleyici ilk dakikada gidiyor)
+SLOW_OPENING = re.compile(
+    # "In nineteen fifty-nine", "On the night of", "On a cold night", "Once upon", "It was a quiet evening"
+    r"^(?:(?:in|on|by|during|back in)\s+(?:(?:the|a|an)\s+(?:\w+\s+)?)?(?:year|summer|winter|spring|autumn|fall|"
+    r"night|morning|evening|day|early|late|nineteen|eighteen|seventeen|sixteen|two thousand|\d{3,4})\b|once upon|"
+    r"long ago|it was (?:a|an|the) (?:\w+ )?(?:night|day|morning|evening|afternoon|winter|summer|autumn|spring)\b)",
+    re.IGNORECASE)
+# Açılışta tanıtım/kanal cümlesi: izleyiciye "bekle" der, merak değil
+OPENING_FILLER = ["in this video", "today we", "today, we", "welcome to", "welcome back", "let's dive",
+                  "let's take a look", "before we begin", "before we start", "don't forget to subscribe"]
 MAX_GENERATION_ATTEMPTS = 3        # validate başarısızsa en fazla bu kadar yeniden üretim
 
 # Satır başında başlık/markdown/madde işareti (#, *, -, >, "1.")
@@ -272,7 +302,8 @@ def split_sentences(script: str) -> list[str]:
 
 
 def validate_script(script: str, check_min_length: bool = True, is_short: bool = False,
-                    question_ending: bool = True, series_tags: list[str] | None = None) -> list[str]:
+                    question_ending: bool = True, series_tags: list[str] | None = None,
+                    dialogue_share: float = dialogue.MAX_DIALOGUE_SHARE) -> list[str]:
     """Deterministik kural kontrolleri. Boş liste dönerse senaryo geçerli.
     Hata mesajları LLM'e geri beslenir, o yüzden spesifik yazılır.
     check_min_length=False: elle girilen senaryolar kelime sayısına
@@ -333,9 +364,11 @@ def validate_script(script: str, check_min_length: bool = True, is_short: bool =
 
     # 5) Uzunluk
     word_count = len(script.split())
-    if check_min_length and not is_short and word_count < MIN_WORD_COUNT:
+    if check_min_length and not is_short and not MIN_WORD_COUNT <= word_count <= MAX_WORD_COUNT:
         errors.append(
-            f"Senaryo {word_count} kelime; en az {MIN_WORD_COUNT}, hedef 1900-2300 kelime."
+            f"Senaryo {word_count} kelime; en az {MIN_WORD_COUNT}, en fazla {MAX_WORD_COUNT} "
+            f"(hedef {LONG_TARGET_WORDS}, ≈8-10 dk)."
+            + (" Dolguyu kes, en güçlü anları bırak." if word_count > MAX_WORD_COUNT else "")
         )
     if check_min_length and is_short and not SHORT_MIN_WORDS <= word_count <= SHORT_MAX_WORDS:
         errors.append(
@@ -352,9 +385,34 @@ def validate_script(script: str, check_min_length: bool = True, is_short: bool =
                 "Doğrudan en çarpıcı detayla başla."
             )
 
+    # 6b) Açılış (her format): yavaş giriş ve tanıtım cümlesi yok; uzun videoda kanca kısa ve
+    #     ilk ~30 sn'de merkezi soru (dizi bölümü hariç: orada sahneyle açılır)
+    opening_text = " ".join(dialogue.plain(script).split()[:OPENING_WORDS])
+    first = dialogue.plain(sentences[0]).strip(' "')
+    if SLOW_OPENING.match(first):
+        errors.append(
+            f"Yavaş giriş: \"{first[:60]}\". Tarih/zaman ya da masal kalıbıyla başlama; "
+            "ilk cümle konunun en çarpıcı detayı ya da izleyiciye dönük bir iddia olsun."
+        )
+    filler = [f for f in OPENING_FILLER if f in opening_text.lower()]
+    if filler:
+        errors.append(f"Açılışta tanıtım cümlesi var (\"{filler[0]}\"); doğrudan kancayla başla.")
+    if not is_short:
+        hook = len(sentences[0].split())
+        if hook > LONG_HOOK_MAX_WORDS:
+            errors.append(
+                f"İlk cümle {hook} kelime; kanca en fazla {LONG_HOOK_MAX_WORDS} kelime olmalı. "
+                "Doğrudan en çarpıcı detayla başla."
+            )
+        if series_tags is None and "?" not in opening_text:
+            errors.append(
+                f"İlk {OPENING_WORDS} kelimede (≈30 sn) soru yok. Videonun peşine düşeceği merkezi soruyu "
+                "açılışta açıkça sor; cevabı hemen verme."
+            )
+
     # 7) Dizi bölümü: replik biçimi, etiketler, anlatım ağırlığı (dialogue.py)
     if series_tags is not None:
-        errors.extend(dialogue.validate(script, series_tags, "SHORT" if is_short else "LONG"))
+        errors.extend(dialogue.validate(script, series_tags, "SHORT" if is_short else "LONG", dialogue_share))
 
     return errors
 
@@ -409,7 +467,9 @@ def generate_script(request: ScriptRequest):
         script = ask(prompt, usage, request.allowPaidApi)
         errors = validate_script(script, is_short=is_short,
                                  question_ending=resolve_profile(request.channel).questionEnding,
-                                 series_tags=request.series.tags() if request.series else None)
+                                 series_tags=request.series.tags() if request.series else None,
+                                 dialogue_share=request.series.share_limit() if request.series
+                                 else dialogue.MAX_DIALOGUE_SHARE)
 
         if not errors:
             return {
@@ -561,7 +621,10 @@ Aşağıdaki İngilizce senaryoyu incele. Kanalın kimliği şu:
 2. Yapay zeka ürünü olduğu belli olan kalıplar var mı: aynı yapıda peş peşe cümleler,
    makineli tüfek gibi kısa cümle dizileri, klişe belgesel dili ("little did they know" vb.)?
 3. {closing_check}
-4. Açılış ilk iki cümlede yakalıyor mu?
+4. AÇILIŞ (en önemli ölçüt; izleyicinin çoğu ilk 30 sn'de gidiyor): ilk cümle tek başına izleyiciyi
+   durduruyor mu? İlk ~30 sn'de izleyicinin cevabını merak edeceği bir soru/açık döngü kuruluyor mu?
+   Arka planla, tarihle ya da yavaş bir sahne tasviriyle mi açılıyor? Açılış zayıfsa approved=false
+   ve issues'a açılışın nasıl güçleneceğini yaz.
 {format_note}
 
 SADECE şu formatta bir JSON nesnesi döndür, başka hiçbir şey yazma:
@@ -587,7 +650,9 @@ def review_script(request: ReviewRequest):
     profile = resolve_profile(request.channel)
     hard_errors = validate_script(request.script, check_min_length=False, is_short=is_short,
                                   question_ending=profile.questionEnding,
-                                  series_tags=request.series.tags() if request.series else None)
+                                  series_tags=request.series.tags() if request.series else None,
+                                  dialogue_share=request.series.share_limit() if request.series
+                                  else dialogue.MAX_DIALOGUE_SHARE)
 
     # 2) Editör incelemesi (kanal kimliği profilden)
     notes = SHORT_REVIEW_NOTE if is_short else ""
@@ -638,7 +703,7 @@ def review_script(request: ReviewRequest):
 
 # Bölüm (part) başına hedef kelime: ~280 kelime ≈ 2 dk anlatım = 1 ses dosyası.
 # Her bölümün sesi boyunca IMAGES_PER_PART görsel sırayla döner (kullanıcının eski düzeni:
-# az sayıda uzun ses dosyası, ses başına birkaç görsel). 15 dk'lık video ≈ 7-8 bölüm.
+# az sayıda uzun ses dosyası, ses başına birkaç görsel). 10 dk'lık video ≈ 5 bölüm.
 PART_TARGET_WORDS = 280
 # Short (110-170 kelime) tek bölüm: bir ses dosyası + 5 görsel
 SHORT_PART_TARGET_WORDS = 400
@@ -1086,6 +1151,100 @@ def plan_beats(request: BeatsRequest):
     raise HTTPException(status_code=422, detail="Vuruş planı kurallara uymadı: " + " ".join(errors))
 
 
+class ScenesRequest(BaseModel):
+    topic: str
+    parts: list[str]           # bölüm metinleri ([ETİKET]: "..." replikleriyle)
+    format: str = "SHORT"      # LONG | SHORT
+    characters: list[SeriesCharacterInfo] = []
+    channel: ChannelProfile | None = None
+    allowPaidApi: bool = False
+
+
+@app.post("/agent/scenes")
+def plan_scenes(request: ScenesRequest):
+    """Dizi bölümü: kod metni sahnelere böler (her replik ayrı sahne), model her sahneye görsel komutu
+    yazar; replik sahnesinde konuşan karakter zorunlu (kod denetler). Cevap /agent/beats ile aynı biçimde."""
+    profile = resolve_profile(request.channel)
+    split = [scenes.split_scenes(text, request.format, split_sentences) for text in request.parts]
+    flat = [s for part in split for s in part]
+    if not flat:
+        raise HTTPException(status_code=422, detail="Sahnelere bölünecek metin yok.")
+    tags = [c.tag for c in request.characters]
+    base_prompt = scenes.build_prompt(request.topic, flat, request.characters, profile, request.format)
+    usage = LlmUsage()
+    errors: list[str] = []
+    for _ in range(MAX_GENERATION_ATTEMPTS):
+        prompt = base_prompt
+        if errors:
+            prompt += ("\n\nÖNCEKİ CEVABIN ŞU KURALLARI BOZDU, HEPSİNİ DÜZELT:\n"
+                       + "\n".join(f"- {e}" for e in errors[:10]))
+        try:
+            prompts, moving = scenes.parse(ask(prompt, usage, request.allowPaidApi))
+        except (ValueError, TypeError) as ex:
+            errors = [f"Geçerli JSON döndürülmedi: {ex}"]
+            continue
+        errors = scenes.validate(prompts, flat, tags, moving, request.format)
+        if not errors:
+            result, k = [], 0
+            for part in split:
+                result.append([{"text": s.text, "source": "ai", "prompt": prompts[k + j], "query": None,
+                                "motion": scenes.motion(s, k + j + 1, moving), "speaker": s.speaker}
+                               for j, s in enumerate(part)])
+                k += len(part)
+            speech = sum(1 for s in flat if s.speaker)
+            return {"beats": result, "llm": usage.summary(), "speechScenes": speech,
+                    "ambientScenes": len(set(moving))}
+    raise HTTPException(status_code=422, detail="Sahne planı kurallara uymadı: " + " ".join(errors[:5]))
+
+
+class SceneVideoRequest(BaseModel):
+    image: str                 # sahnenin görseli (onaylı/üretilmiş)
+    prompt: str                # sahne komutu ([ETİKET]ler adla değiştirilir)
+    outputFile: str            # Spring verir (images/ altında .mp4)
+    model: str = veo.DEFAULT_MODEL     # LITE | FAST
+    format: str = "SHORT"      # SHORT: dikey 9:16
+    seconds: float | None = None       # sahnenin tahmini süresi; klip süresi buna göre 4/6/8
+    characters: list[SeriesCharacterInfo] = []
+    # Doluysa karakterli sahne: görselden değil, onaylı kartlar referans verilerek metinden çekilir
+    # (Veo gerçekçi yüzü görselden canlandırmaz; referanslı çekim Fast + 8 sn). speakers: SADECE konuşan;
+    # komuttaki diğer karakterler dinler (ağzı kapalı)
+    references: list[CharacterReference] = []
+    speakers: list[str] = []
+
+
+@app.get("/agent/veo-models")
+def veo_models():
+    """Arayüzdeki model seçimi: ad, saniye fiyatı, 4 sn'lik klip tahmini maliyeti (tek kaynak veo.MODELS)."""
+    return {"default": veo.DEFAULT_MODEL,
+            "models": [{"key": key, "label": m["label"], "perSecond": m["perSecond"],
+                        "clip4s": veo.estimated_cost(key, 4)} for key, m in veo.MODELS.items()],
+            # Karakterli sahne her zaman bu modelle ve bu sürede (seçim uygulanmaz)
+            "characterClip": {"model": veo.REFERENCE_MODEL, "seconds": veo.REFERENCE_SECONDS,
+                              "cost": veo.estimated_cost(veo.REFERENCE_MODEL, veo.REFERENCE_SECONDS)}}
+
+
+@app.post("/agent/scene-video")
+def scene_video(request: SceneVideoRequest):
+    """Sahne görselinden sessiz klip (Veo). Ücretli: Spring sadece kullanıcı butona basınca çağırır."""
+    if not request.outputFile.lower().endswith(".mp4"):
+        raise HTTPException(status_code=422, detail="Klip .mp4 olarak kaydedilir.")
+    names = {c.tag: c.name for c in [*request.characters, *request.references]}
+    try:
+        if request.references:
+            refs = [(r.name, Path(r.image)) for r in request.references]
+            out = veo.generate_with_characters(request.prompt, names, refs, request.speakers,
+                                               request.format == "SHORT", Path(request.outputFile))
+            model, seconds = veo.REFERENCE_MODEL, veo.REFERENCE_SECONDS
+        else:
+            model, seconds = request.model, veo.pick_duration(request.seconds)
+            out = veo.generate(Path(request.image), veo.motion_prompt(request.prompt, names), model,
+                               request.format == "SHORT", seconds, Path(request.outputFile))
+    except veo.VeoError as ex:
+        raise HTTPException(status_code=422, detail=str(ex))
+    return {"file": str(out).replace("\\", "/"), "model": model, "seconds": seconds,
+            "estimatedCost": veo.estimated_cost(model, seconds)}
+
+
 class StockImageRequest(BaseModel):
     query: str
     outputDir: str
@@ -1228,6 +1387,7 @@ class RenderPart(BaseModel):
     images: list[str]        # bölümün sesi boyunca sırayla gösterilecek görseller
     text: str = ""           # Short altyazısı için anlatım metni
     beats: list[str] | None = None   # hızlı kesim: görsellerle aynı sırada vuruş metinleri
+    videos: list[str | None] | None = None   # Veo klipleri, görsellerle aynı sırada (klipsiz sahne null)
     cues: list[dict] | None = None   # gerilim anları: [{"time": sn, "sound": tür, "pause": sn}]
 
 
@@ -1241,10 +1401,13 @@ class RenderRequest(BaseModel):
     musicDir: str | None = None   # fon müzikleri (boşsa müziksiz)
     seed: int = 0                 # hareket sırası ve outro/müzik seçimi projeye göre değişsin
     format: str = "LONG"          # SHORT: açılış/outro yok, altyazı var
-    editStyle: str | None = None  # FAST: Short'ta görseller vuruş başında sert kesilir
+    editStyle: str | None = None  # FAST: Short'ta görseller vuruş başında sert kesilir;
+                                  # SCENES: dizi bölümü, görsel sahnesinin ilk kelimesinde (konuşan ekranda)
     sfxDir: str | None = None     # hızlı kesim ses efektleri (whoosh*, hit*); yoksa üretilir
     musicFile: str | None = None  # kullanıcının onayladığı fon müziği (kütüphaneden); yoksa musicDir'e bakılır
     cueSfxDir: str | None = None  # gerilim sesleri kütüphanesi (assets/library/sfx)
+    endCard: str | None = None    # dizi bölümü sonu kartının yazısı ("TO BE CONTINUED..."); boşsa kart yok
+    fontsDir: str | None = None   # kart yazısının fontu (assets/fonts; yoksa Impact)
 
 
 @app.post("/agent/render")
@@ -1266,6 +1429,9 @@ def render_endpoint(request: RenderRequest):
             sfx_dir=Path(request.sfxDir) if request.sfxDir else None,
             music_file=Path(request.musicFile) if request.musicFile else None,
             cue_dir=Path(request.cueSfxDir) if request.cueSfxDir else None,
+            scenes=request.editStyle == "SCENES",
+            end_card=request.endCard,
+            fonts_dir=Path(request.fontsDir) if request.fontsDir else None,
         )
     except RenderError as ex:
         # 422: kullanıcıya gösterilebilir kurgu hatası (Spring adım loguna yazar)

@@ -20,6 +20,10 @@
       </p>
       @if (p.shortAngle) { <p class="meta angle">Odak: {{ p.shortAngle }}</p> }
     </div>
+    <button class="delete-btn" (click)="deleteProject()" [disabled]="deleting() || locked()"
+            [title]="locked() ? 'Pipeline çalışırken silinemez; önce durdur' : 'Videoyu kalıcı olarak sil'">
+      <i class="ti" [class.ti-trash]="!deleting()" [class.ti-loader]="deleting()" [class.spin]="deleting()"></i> Videoyu sil
+    </button>
   </div>
 
   <!-- Kontrol çubuğu: mod + tek ana eylem -->
@@ -113,6 +117,18 @@
         @if (step.type === 'PUBLISH' && (step.status === 'WAITING' || (step.status === 'DONE' && (p.youtubeUrl || p.stockDir)))) {
           <app-publish-panel [project]="p" [waiting]="step.status === 'WAITING'" (changed)="apply($event)" />
         }
+        @if (stepError(); as e) {
+          @if (e.stepId === step.id) { <p class="status error step-error">{{ e.message }}</p> }
+        }
+        @if (mediaView(step.type); as view) {
+          <details class="step-log step-media" (toggle)="toggleMedia(step.id, $event)">
+            <summary>{{ mediaTitle(view) }}</summary>
+            @if (openMedia().has(step.id)) {
+              <app-part-list [projectId]="projectId" [version]="partsVersion()" [locked]="locked()"
+                             [series]="!!p.seriesId" [view]="view" (changed)="refresh()" />
+            }
+          </details>
+        }
         @if (step.log) {
           <details class="step-log" [open]="step.status === 'FAILED'">
             <summary>{{ step.status === 'FAILED' ? 'Hata sebebi' : 'Sonuç' }}</summary>
@@ -127,7 +143,6 @@
     <app-short-derive [projectId]="projectId" [ready]="scriptReady()" />
   }
 
-  <app-part-list [projectId]="projectId" [version]="partsVersion()" [locked]="locked()" (changed)="refresh()" />
 
   <!-- Ayarlar: klasör adı (nadiren gerekir) -->
   <details class="settings-box">

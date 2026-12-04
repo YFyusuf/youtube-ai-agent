@@ -141,6 +141,8 @@ class StudioDataInitializer {
     public void initialize() {
         migrateStepRows();
         migratePartImages();
+        // ddl-auto=update kolon tipini değiştirmez: eski varchar(255) konu kolonu TEXT'e çevrilir (tekrar çalışması zararsız)
+        jdbc.execute("ALTER TABLE IF EXISTS video_project ALTER COLUMN topic TYPE TEXT");
         Channel channel = channels.findBySlug(defaultChannel).orElseGet(() -> {
             var created = new Channel();
             created.setSlug(defaultChannel);

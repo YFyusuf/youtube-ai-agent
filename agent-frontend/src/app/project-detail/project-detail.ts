@@ -1,5 +1,5 @@
 import { Component, computed, inject, OnDestroy, OnInit, signal } from '@angular/core';
-import { RouterLink, ActivatedRoute } from '@angular/router';
+import { RouterLink, ActivatedRoute, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { Observable } from 'rxjs';
 import { ProjectService, ProjectDetailResponse, PipelineMode, StepResponse } from '../services/project';
@@ -8,7 +8,7 @@ import { MetadataEditor } from './cards/metadata-editor/metadata-editor';
 import { ThumbnailPicker } from './cards/thumbnail-picker/thumbnail-picker';
 import { MusicPicker } from './cards/music-picker/music-picker';
 import { PublishPanel } from './cards/publish-panel/publish-panel';
-import { PartList } from './cards/part-list/part-list';
+import { PartList, PartView } from './cards/part-list/part-list';
 import { ShortDerive } from './cards/short-derive/short-derive';
 import { STATUS_LABELS, stepLabel } from '../shared/labels';
 
@@ -27,6 +27,10 @@ const POLL_MS = 2000;
 export class ProjectDetail implements OnInit, OnDestroy {
   private projectService = inject(ProjectService);
   private route = inject(ActivatedRoute);
+  private router = inject(Router);
+  // Elle çalıştırılan adımın hatası o adımın kartında görünür (sayfanın tepesinde kaybolmasın)
+  stepError = signal<{ stepId: number; message: string } | null>(null);
+  deleting = signal(false);
 
   project = signal<ProjectDetailResponse | null>(null);
   loading = signal(true);
@@ -35,6 +39,8 @@ export class ProjectDetail implements OnInit, OnDestroy {
   actionBusy = signal(false);
   // Adım durumları değişince part listesi kendini yeniden yükler
   partsVersion = signal('');
+  // Açık "Sesler / Sahne komutları / Görseller" kutuları (adım id); kapalıyken liste yüklenmez
+  openMedia = signal<ReadonlySet<number>>(new Set());
 
   projectId!: number;
   private pollTimer?: ReturnType<typeof setInterval>;
@@ -56,6 +62,24 @@ export class ProjectDetail implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     clearInterval(this.pollTimer);
+  }
+
+  // Üretilen medya kendi adımında: seslendirme -> sesler, görsel komutları -> komutlar, görseller -> görseller
+  mediaView(type: string): PartView | null {
+    return type === 'VOICE' ? 'voice' : type === 'VISUAL_PROMPTS' ? 'prompts' : type === 'IMAGES' ? 'images' : null;
+  }
+
+  mediaTitle(view: PartView): string {
+    return view === 'voice' ? 'Bölüm sesleri' : view === 'prompts' ? 'Sahne komutları' : 'Görseller ve klipler';
+  }
+
+  toggleMedia(stepId: number, event: Event): void {
+    const open = (event.target as HTMLDetailsElement).open;
+    this.openMedia.update(set => {
+      const next = new Set(set);
+      if (open) next.add(stepId); else next.delete(stepId);
+      return next;
+    });
   }
 
   folderValue = '';
@@ -189,6 +213,7 @@ export class ProjectDetail implements OnInit, OnDestroy {
   runStep(stepId: number): void {
     this.runningStepId.set(stepId);
     this.error.set(null);
+    this.stepError.set(null);
     this.projectService.runStep(stepId).subscribe({
       next: () => {
         this.runningStepId.set(null);
@@ -196,8 +221,29 @@ export class ProjectDetail implements OnInit, OnDestroy {
       },
       error: (err) => {
         this.runningStepId.set(null);
-        this.error.set(err?.error?.message ?? 'Adım çalıştırılamadı.');
+        this.stepError.set({ stepId, message: err?.error?.message ?? 'Adım çalıştırılamadı. Backend ve Python agent çalışıyor mu?' });
         this.refresh();
+      }
+    });
+  }
+
+  // Geri alınamaz: tarayıcı onayı ister. Drive arşivi ve stok silinmez
+  deleteProject(): void {
+    const p = this.project();
+    if (!p) return;
+    const ok = confirm(`"${p.topic}" videosu silinsin mi?
+
+Senaryo, sesler, görseller, klipler ve bilgisayardaki klasörü `
+      + `(${p.directory}) kalıcı olarak silinir. Geri alınamaz.
+Drive arşivi ve stok klasörü silinmez.`);
+    if (!ok) return;
+    this.deleting.set(true);
+    this.error.set(null);
+    this.projectService.deleteProject(p.id).subscribe({
+      next: () => this.router.navigate(['/videos']),
+      error: (err) => {
+        this.deleting.set(false);
+        this.error.set(err?.error?.message ?? 'Video silinemedi.');
       }
     });
   }
